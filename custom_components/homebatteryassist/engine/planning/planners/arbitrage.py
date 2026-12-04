@@ -442,6 +442,52 @@ def _optimise(data: PlannerInput, allow_export: bool, penalty: float = 0.0) -> _
     return powers
 
 
+def _front_load(data: PlannerInput, powers: _Powers) -> _Powers:
+    """A grid charge spread over slots of the same price: at full power in the
+    first ones instead.
+
+    The plan works in levels; where the price is the same (e.g. an hour
+    price over four quarters) where in that time it charges costs the same,
+    and it may plan part of the power in each slot. A battery that slows
+    down itself near full then ends below the plan, and the rest is charged
+    later at a higher price (live 2026-12-04: 1569 W planned in a cheap
+    hour, 96 % at its end, topped up at a dearer quarter). Charging at full
+    power first leaves the end of such a run free for that. Same energy per
+    run, never more stored than at its end; only slots without a solar
+    surplus (grid charge) and below the peak limit.
+    """
+    slots = data.slots
+    t = 0
+    while t < len(slots):
+        start = slots[t]
+        if start.price is None or start.net_w < 0 or powers[t] < 0:
+            t += 1
+            continue
+        end = t
+        while (
+            end + 1 < len(slots)
+            and slots[end + 1].price is not None
+            and abs(slots[end + 1].price - start.price) < 1e-9
+            and abs(slots[end + 1].price_margin - start.price_margin) < 1e-9
+            and slots[end + 1].net_w >= 0
+            and powers[end + 1] >= 0
+        ):
+            end += 1
+        if end > t:
+            run = range(t, end + 1)
+            energy = sum(powers[k] * slots[k].hours for k in run)  # Wh charged
+            for k in run:
+                room = slots[k].max_charge_w
+                if data.peak_w > 0:
+                    room = min(room, max(data.peak_w - slots[k].net_w, 0.0))
+                room = max(room, powers[k])  # never less than planned there
+                power = min(room, energy / slots[k].hours) if energy > 0 else 0.0
+                powers[k] = power
+                energy -= power * slots[k].hours
+        t = end + 1
+    return powers
+
+
 def _thresholds(
     table: list[float],
     start: float,
@@ -565,6 +611,7 @@ class ArbitragePlanner(Planner):
                     low = middle
             self._penalty[self.key] = high
             powers = best
+        powers = _front_load(data, powers)
         return PlannerResult(
             list(powers), strategy=self.key, thresholds=powers.thresholds
         )
