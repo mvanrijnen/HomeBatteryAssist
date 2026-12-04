@@ -18,6 +18,7 @@ from custom_components.homebatteryassist.engine.devices.batteries import (
 )
 from custom_components.homebatteryassist.engine.evaluation.battery_temperature import (
     LIMIT_KEEP,
+    TAPER_FROM,
     BatteryTemperature,
 )
 from custom_components.homebatteryassist.engine.evaluation.command_check import (
@@ -114,6 +115,16 @@ def test_charge_limit_learned_and_forgotten() -> None:
     _looks(battery, start + 40 * LOOK, 5, 2500, 2490.0)
     assert battery.charge_limit_w(start + 45 * LOOK) is None
     assert battery.summary()["charge_limit_w"] is None
+
+
+def test_no_charge_limit_from_the_taper_near_full() -> None:
+    """Slowing down near full is the battery getting full, not a limit (live
+    2026-12-04: 1087 W from 92 % set the plans' limit for a day)."""
+    battery = BatteryTemperature()
+    _looks(battery, T0, 20, 2500, 1087.0, soc=100 - TAPER_FROM + 1)
+    assert battery.charge_limit_w(T0 + 20 * LOOK) is None
+    _looks(battery, T0 + 20 * LOOK, 20, 2500, 1087.0, soc=100 - TAPER_FROM - 1)
+    assert battery.charge_limit_w(T0 + 40 * LOOK) == 1087.0
 
 
 def test_control_asks_full_power() -> None:

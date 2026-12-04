@@ -9,7 +9,8 @@ the command check (``CommandMonitor``, every 15 s):
 - **Power per temperature band** (``BAND_C`` wide), apart for charging and
   discharging: how often the battery was asked for a power it could have
   given (asked at least ``MIN_ASK_W``, the same command as the look before so
-  ramping does not count, not near full or empty, charging/discharging
+  ramping does not count, not near full (``TAPER_FROM``) or empty,
+  charging/discharging
   allowed, no hysteresis) and how often it gave clearly less
   (``LIMITED_SHARE``), with what it gave then.
 - **Hours**: per hour the battery's mean temperature, the outdoor temperature
@@ -59,6 +60,10 @@ MIN_ASK_W = 100.0  # smaller commands say nothing about a limit
 LIMITED_SHARE = 0.9  # gives less than this share of what it is asked: limited
 SAME_COMMAND = 0.05  # the command changed less than this share: the same
 NEAR_LIMIT = 5.0  # % from the minimum / maximum: the BMS tapers there anyway
+# Charging slows down further from full: a warm Venus E v3 went from 2190 W
+# to 1087 W at 92 % (live 2026-12-04), and that set the plans' limit for a
+# day. Charge looks above the maximum minus this teach nothing.
+TAPER_FROM = 15.0
 MAX_GAP = timedelta(seconds=60)  # a longer gap between looks counts as this
 KEEP = timedelta(days=60)  # hours kept
 SAVE_DELAY = 600  # seconds
@@ -141,7 +146,7 @@ class BatteryTemperature:
         if soc is not None and (
             soc <= config.min_soc + NEAR_LIMIT
             if not charging
-            else soc >= min(config.max_soc, 100.0) - NEAR_LIMIT
+            else soc >= min(config.max_soc, 100.0) - TAPER_FROM
         ):
             return
         most = config.max_charge_w if charging else config.max_discharge_w
