@@ -264,7 +264,7 @@ const TEXT = {
     adjNeedWindow: "Give a time window (from and until), or choose extra.",
     adjNeedEnergy: "Give an amount of energy in kWh.",
     adjFailed: "Saving failed",
-    tabs: { overview: "Overview", forecast: "Forecast", value: "Return", batteries: "Batteries", check: "Accuracy", log: "Log" },
+    tabs: { overview: "Overview", forecast: "Forecast", value: "Return", batteries: "Batteries", check: "Accuracy", log: "Log", export: "Export" },
     logTitle: "Activity log",
     logHelp: "What each real battery did, per period: who decided it (HomeBatteryAssist's control, a test, the battery's own control, or an incident) and whether it was what the plan said. Kept 30 days.",
     logEmpty: "Nothing logged yet (a line is added every minute).",
@@ -295,6 +295,28 @@ const TEXT = {
     logDays: "days",
     logDay: "day",
     logCsv: "CSV",
+    flowPastInfo: "Looking back (◀): the dashed lines continue into the past with what was expected then: consumption (grey), PV and the battery plan.",
+    exportTitle: "Export data",
+    exportHelp: "The data behind the charts as CSV (semicolon-separated, for Excel or a spreadsheet). Times in Home Assistant's time zone; power in W as the average over the interval.",
+    exportDownload: "Download CSV",
+    exportBusy: "Fetching…",
+    exportFailed: "Export failed",
+    exportEmpty: "No data yet.",
+    exportDays: "days",
+    exportSets: {
+      review: ["Measured and forecast", "Per history interval: house, PV, battery, excluded devices and grid as measured, beside the forecast for it (house, PV), the battery plan and the price as estimated and as published. Lead time: well ahead (what the plan was built on) or the last forecast."],
+      ahead: ["Forecast ahead", "The planning window per slot: expected house consumption (also before adjustments), PV, battery plan, state of charge, grid and prices."],
+      soc: ["Battery state of charge", "Measured per battery (kWh), and the plan's state of charge ahead (%)."],
+      temperature: ["Temperature and heating/cooling", "Expected outdoor temperature, learned room temperature and the heating/cooling power to expect."],
+      past: ["Last 7 days (per hour)", "House, excluded devices, PV and battery, average per hour."],
+      avgday: ["Average day", "House consumption per hour of the day for every day of the week, and of all days together (all history)."],
+    },
+    exportCols: {
+      time: "Time", minutes: "Minutes", house_w: "House W", house_forecast_w: "House forecast W", pv_w: "PV W", pv_forecast_w: "PV forecast W",
+      battery_w: "Battery W", battery_planned_w: "Battery planned W", excluded_w: "Excluded W", grid_w: "Grid W", price: "Price", price_estimated: "Price estimated",
+      house_base_w: "House before adjustments W", soc_pct: "State of charge %", export_price: "Export price", estimated: "Estimated",
+      plan_pct: "Plan %", outdoor_c: "Outdoor °C", room_c: "Room °C", heating_w: "Heating/cooling W", hour: "Hour", all: "All days",
+    },
     compareShow: "Return overview ▾",
     compareHide: "Hide overview ▴",
     realizedShort: "realised so far",
@@ -636,7 +658,7 @@ const TEXT = {
     adjNeedWindow: "Geef een tijdvenster (van en tot), of kies extra.",
     adjNeedEnergy: "Geef een hoeveelheid energie in kWh.",
     adjFailed: "Opslaan mislukt",
-    tabs: { overview: "Overzicht", forecast: "Voorspelling", value: "Rendement", batteries: "Batterijen", check: "Nauwkeurigheid", log: "Log" },
+    tabs: { overview: "Overzicht", forecast: "Voorspelling", value: "Rendement", batteries: "Batterijen", check: "Nauwkeurigheid", log: "Log", export: "Export" },
     logTitle: "Activiteitenlog",
     logHelp: "Wat elke echte batterij deed, per periode: wie het besliste (de besturing van HomeBatteryAssist, een test, de eigen sturing van de batterij, of een incident) en of het was wat het plan zei. 30 dagen bewaard.",
     logEmpty: "Nog niets gelogd (elke minuut komt er een regel bij).",
@@ -667,6 +689,28 @@ const TEXT = {
     logDays: "dagen",
     logDay: "dag",
     logCsv: "CSV",
+    flowPastInfo: "Terugbladeren (◀): de stippellijnen lopen door in het verleden met wat er toen verwacht werd: verbruik (grijs), zon en het batterijplan.",
+    exportTitle: "Gegevens exporteren",
+    exportHelp: "De gegevens achter de grafieken als CSV (gescheiden door puntkomma's, voor Excel of een spreadsheet). Tijden in de tijdzone van Home Assistant; vermogen in W als gemiddelde over het interval.",
+    exportDownload: "CSV downloaden",
+    exportBusy: "Ophalen…",
+    exportFailed: "Exporteren mislukt",
+    exportEmpty: "Nog geen gegevens.",
+    exportDays: "dagen",
+    exportSets: {
+      review: ["Gemeten en voorspeld", "Per historie-interval: huis, zon, batterij, uitgesloten apparaten en net zoals gemeten, naast de voorspelling ervoor (huis, zon), het batterijplan en de prijs zoals geschat en zoals gepubliceerd. Vooruitblik: ruim vooraf (waar het plan op gebouwd was) of de laatste voorspelling."],
+      ahead: ["Verwachting vooruit", "Het planningsvenster per tijdvak: verwacht huisverbruik (ook vóór aanpassingen), zon, batterijplan, vulling, net en prijzen."],
+      soc: ["Vulling batterijen", "Gemeten per batterij (kWh), en de vulling volgens het plan vooruit (%)."],
+      temperature: ["Temperatuur en verwarming/koeling", "Verwachte buitentemperatuur, geleerde kamertemperatuur en het te verwachten vermogen voor verwarming/koeling."],
+      past: ["Afgelopen 7 dagen (per uur)", "Huis, uitgesloten apparaten, zon en batterij, gemiddeld per uur."],
+      avgday: ["Gemiddelde dag", "Huisverbruik per uur van de dag voor elke dag van de week, en van alle dagen samen (alle geschiedenis)."],
+    },
+    exportCols: {
+      time: "Tijd", minutes: "Minuten", house_w: "Huis W", house_forecast_w: "Huis voorspeld W", pv_w: "Zon W", pv_forecast_w: "Zon voorspeld W",
+      battery_w: "Batterij W", battery_planned_w: "Batterij gepland W", excluded_w: "Uitgesloten W", grid_w: "Net W", price: "Prijs", price_estimated: "Prijs geschat",
+      house_base_w: "Huis vóór aanpassingen W", soc_pct: "Vulling %", export_price: "Terugleverprijs", estimated: "Geschat",
+      plan_pct: "Plan %", outdoor_c: "Buiten °C", room_c: "Kamer °C", heating_w: "Verwarming/koeling W", hour: "Uur", all: "Alle dagen",
+    },
     compareShow: "Rendement overzicht ▾",
     compareHide: "Overzicht verbergen ▴",
     realizedShort: "tot nu gerealiseerd",
@@ -870,6 +914,10 @@ const STYLE = `
   table.log tr.incident td { color: var(--error-color, #db4437); }
   .log-nav { display: flex; gap: 4px; flex-wrap: wrap; }
   .log-nav button { background: none; border: 1px solid var(--divider-color); border-radius: 12px; padding: 2px 10px; color: var(--primary-text-color); cursor: pointer; font: inherit; font-size: 12px; }
+  .export-set { padding: 8px 0; border-bottom: 1px solid var(--divider-color); }
+  .export-set .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .export-set h3 { margin: 0; font-size: 15px; font-weight: 500; }
+  .log-nav button:disabled { opacity: .5; cursor: default; }
   .log-nav button.active { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
   table.compare { border-collapse: collapse; width: 100%; max-width: 640px; margin-bottom: 8px; }
   table.compare td { padding: 6px 8px; border-bottom: 1px solid var(--divider-color); }
@@ -2723,23 +2771,30 @@ class HomeBatteryAssistPanel extends HTMLElement {
           .map(([ts, , soc]) => [ts, soc]);
         fillPoints = inView([...measured, ...ahead]);
       }
+      // Looking back: what was forecast / planned then, as the dashed lines
+      // continued into the past (PV: the last forecast before; battery: the
+      // plan when the slot started).
+      const pvFirst = pvFc[0]?.[0] ?? now;
+      const pvThen = (h.pv_verification || []).filter(([ts]) => ts < pvFirst);
+      const batFirst = batFc[0]?.[0] ?? now;
+      const planThen = (h.plan_verification || []).filter(([ts, w]) => ts < batFirst && w != null);
       forecastChart = this._chart(
         "forecast",
         [
           { points: past.map(([ts, house]) => [ts, house]), color: primary, label: t.houseMeasured },
           { points: verified.map(([ts, , predicted]) => [ts, predicted]), color: secondary, dashed: true, label: t.predicted },
           { points: fc.map(([ts, power]) => [ts, power]), color: primary, dashed: true, label: t.houseExpected },
-          ...(h.has_pv || pvFc.length
+          ...(h.has_pv || pvFc.length || pvThen.length
             ? [
                 { points: past.map(([ts, , , pv]) => [ts, pv]), color: pvColor, label: t.pvMeasured },
-                { points: pvFc, color: pvColor, dashed: true, label: t.pvExpected },
+                { points: [...pvThen, ...pvFc], color: pvColor, dashed: true, label: t.pvExpected },
               ]
             : []),
           ...(h.has_battery
             ? [{ points: past.map(([ts, , , , battery]) => [ts, battery]), color: batteryColor, label: t.batteryLine }]
             : []),
-          ...(batFc.length
-            ? [{ points: batFc.map(([ts, power]) => [ts, power]), color: batteryColor, dashed: true, label: t.batteryExpected }]
+          ...(batFc.length || planThen.length
+            ? [{ points: [...planThen, ...batFc.map(([ts, power]) => [ts, power])], color: batteryColor, dashed: true, label: t.batteryExpected }]
             : []),
           { points: gridPast, color: gridColor, label: t.gridMeasured },
           { points: gridFc, color: gridColor, dashed: true, label: t.gridExpected },
@@ -2929,6 +2984,7 @@ class HomeBatteryAssistPanel extends HTMLElement {
           ? this._reviewBlock(t, lang)
           : `${forecastChart}${this._spreadForm(t, priceRows, (v) => `${axisFmt(v)}/kWh`)}${forecastLegend}
         <div class="muted">${esc(accText)}</div>
+        <div class="muted small">${esc(t.flowPastInfo)}</div>
         ${h.battery_forecast?.length ? `<div class="muted">${esc(this._planText(h, t))} · ${esc(t.batteryNote)}</div>` : ""}`
       }</div>
       ${socChart ? `<div class="chart wide"><h3>${esc(t.socTitle)}</h3>${socChart}</div>` : ""}
@@ -3499,6 +3555,131 @@ class HomeBatteryAssistPanel extends HTMLElement {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
+  // The data behind the charts as CSV, one download per chart.
+  _exportTab(t) {
+    const days = this._exportDays || 7;
+    const lead = this._exportLead || "ahead";
+    const busy = this._exportBusy;
+    const dayPick = [1, 7, 28]
+      .map((d) => `<button data-export-days="${d}" class="${d === days ? "active" : ""}">${d} ${esc(d === 1 ? t.logDay : t.exportDays)}</button>`)
+      .join("");
+    const leadPick = ["ahead", "late"]
+      .map((k) => `<button data-export-lead="${k}" class="${k === lead ? "active" : ""}" title="${esc(k === "ahead" ? t.leadAheadTitle : t.leadLateTitle)}">${esc(k === "ahead" ? t.leadAhead : t.leadLate)}</button>`)
+      .join("");
+    const rows = Object.entries(t.exportSets)
+      .map(([key, [name, help]]) => {
+        const extra = key === "review" ? `<span class="log-nav">${dayPick}<span style="width:8px"></span>${leadPick}</span>` : "";
+        return `<div class="export-set"><div class="head"><h3>${esc(name)}</h3><span class="log-nav">${extra}<button data-export="${key}" ${busy ? "disabled" : ""}>${esc(busy === key ? t.exportBusy : t.exportDownload)}</button></span></div>
+          <div class="muted small">${esc(help)}</div></div>`;
+      })
+      .join("");
+    const note = this._exportNote ? `<div class="muted">${esc(this._exportNote)}</div>` : "";
+    return `<div class="card"><h2>${esc(t.exportTitle)}</h2>${rows}${note}<div class="muted small">${esc(t.exportHelp)}</div></div>`;
+  }
+
+  // Rows for one export: [header keys, rows] (times in ms, numbers raw).
+  async _exportData(key) {
+    const h = this._history || {};
+    const byTime = (lists) => {
+      const map = new Map();
+      lists.forEach((list, i) => {
+        for (const [ts, v] of list) {
+          if (!map.has(ts)) map.set(ts, new Array(lists.length).fill(null));
+          map.get(ts)[i] = v;
+        }
+      });
+      return [...map.entries()].sort((a, b) => a[0] - b[0]).map(([ts, vs]) => [ts, ...vs]);
+    };
+    if (key === "review") {
+      const r = await this._hass.callWS({ type: "homebatteryassist/export", days: this._exportDays || 7, lead: this._exportLead || "ahead" });
+      return { cols: ["time", ...r.columns.slice(1)], rows: r.rows, unit: r.price_unit };
+    }
+    if (key === "ahead") {
+      const pv = new Map((h.pv_forecast || []).map(([ts, w]) => [ts, w]));
+      const plan = new Map((h.battery_forecast || []).map(([ts, w, soc, grid]) => [ts, [w, soc, grid]]));
+      const prices = h.price_series || [];
+      const priceAt = (ts) => prices.find((p) => p[0] <= ts && ts < p[1]);
+      const rows = (h.forecast || []).map(([ts, w, base]) => {
+        const p = plan.get(ts) || [null, null, null];
+        const price = priceAt(ts);
+        return [ts, w, base, pv.get(Math.floor(ts / 3600e3) * 3600e3) ?? null, p[0], p[1], p[2], price?.[2] ?? null, price?.[3] ?? null, price ? (price[4] ? 1 : 0) : null];
+      });
+      return { cols: ["time", "house_forecast_w", "house_base_w", "pv_forecast_w", "battery_planned_w", "soc_pct", "grid_w", "price", "export_price", "estimated"], rows, unit: h.price_unit };
+    }
+    if (key === "soc") {
+      const batteries = h.soc?.batteries || [];
+      const plan = (h.battery_forecast || []).filter(([, , soc]) => soc != null).map(([ts, , soc]) => [ts, soc]);
+      return { cols: ["time", ...batteries.map((b) => `${b.name} kWh`), "plan_pct"], rows: byTime([...batteries.map((b) => b.points), plan]) };
+    }
+    if (key === "temperature") {
+      return { cols: ["time", "outdoor_c", "room_c", "heating_w"], rows: h.temperature?.slots || [] };
+    }
+    if (key === "past") {
+      return { cols: ["time", "house_w", "excluded_w", "pv_w", "battery_w"], rows: h.past || [] };
+    }
+    // Average day: a row per hour, a column per weekday (Monday first).
+    const t = this._t;
+    const lang = this._hass?.language || "en";
+    // Monday first; 1 January 2024 was a Monday.
+    const dayCols = [0, 1, 2, 3, 4, 5, 6].map(
+      (i) => `${new Date(Date.UTC(2024, 0, 1 + i, 12)).toLocaleDateString(lang, { timeZone: "UTC", weekday: "short" })} W`,
+    );
+    const rows = Array.from({ length: 24 }, (_, hour) => [hour, ...Array.from({ length: 7 }, (_, d) => h.profile?.days?.[d]?.[hour] ?? null), h.profile?.all?.[hour] ?? null]);
+    return { cols: ["hour", ...dayCols, `${t.exportCols.all} W`], rows, hourly: true };
+  }
+
+  async _exportCsv(key) {
+    const t = this._t;
+    if (this._exportBusy) return;
+    this._exportBusy = key;
+    this._exportNote = null;
+    this._render();
+    try {
+      const { cols, rows, unit, hourly } = await this._exportData(key);
+      if (!rows.length) {
+        this._exportNote = t.exportEmpty;
+        return;
+      }
+      const lang = this._hass?.language || "en";
+      const comma = (0.5).toLocaleString(lang).includes(",");
+      const time = (ms) => {
+        const p = Object.fromEntries(
+          new Intl.DateTimeFormat("en-CA", { timeZone: this._tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+            .formatToParts(new Date(ms))
+            .map((x) => [x.type, x.value]),
+        );
+        return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+      };
+      const cell = (v, i) => {
+        if (v == null) return "";
+        if (i === 0) return hourly ? `${String(v).padStart(2, "0")}:00` : time(v);
+        if (typeof v === "number") {
+          const text = String(Math.round(v * 10000) / 10000);
+          return comma ? text.replace(".", ",") : text;
+        }
+        return v;
+      };
+      const head = cols.map((c) => {
+        const name = t.exportCols[c] || c;
+        return unit && (c === "price" || c === "price_estimated" || c === "export_price") ? `${name} (${unit})` : name;
+      });
+      const quote = (v) => `"${String(v).replace(/"/g, '""')}"`;
+      const lines = [head, ...rows.map((r) => r.map(cell))].map((r) => r.map(quote).join(";"));
+      const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `homebatteryassist-${key}-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (err) {
+      console.warn("HomeBatteryAssist: export failed", err);
+      this._exportNote = `${t.exportFailed}: ${err?.message || err}`;
+    } finally {
+      this._exportBusy = null;
+      this._render();
+    }
+  }
+
   _render() {
     if (!this._hass) return;
     // A dialog is open: keep its fields (render again when it closes).
@@ -3519,6 +3700,7 @@ class HomeBatteryAssistPanel extends HTMLElement {
         batteries: () => [this._batteries(s, t)],
         check: () => [this._accuracy(t)],
         log: () => [this._activityLog(t)],
+        export: () => [this._exportTab(t)],
       };
       const tab = tabs[this._tab] ? this._tab : "overview";
       const bar = Object.keys(tabs)
@@ -3567,6 +3749,21 @@ class HomeBatteryAssistPanel extends HTMLElement {
       }),
     );
     this.shadowRoot.querySelector("button.log-csv")?.addEventListener("click", () => this._activityCsv());
+    this.shadowRoot.querySelectorAll("button[data-export]").forEach((button) =>
+      button.addEventListener("click", () => this._exportCsv(button.dataset.export)),
+    );
+    this.shadowRoot.querySelectorAll("button[data-export-days]").forEach((button) =>
+      button.addEventListener("click", () => {
+        this._exportDays = Number(button.dataset.exportDays);
+        this._render();
+      }),
+    );
+    this.shadowRoot.querySelectorAll("button[data-export-lead]").forEach((button) =>
+      button.addEventListener("click", () => {
+        this._exportLead = button.dataset.exportLead;
+        this._render();
+      }),
+    );
     if (this._tab === "log") this._loadActivity(false);
     this.shadowRoot.querySelector("button.adj-open")?.addEventListener("click", () => this._openAdjustments());
     this.shadowRoot.querySelector("button.ev-open")?.addEventListener("click", () => this._openEvAdvice());

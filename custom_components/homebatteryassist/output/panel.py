@@ -22,7 +22,12 @@ from ..const import DOMAIN, NAME, NOMINAL_VOLTAGE, SUBENTRY_EXCLUDED_LOAD
 from ..engine.devices.batteries import telemetry as battery_telemetry
 from ..engine.devices.meters.discovery import SOURCE_NAMES, find_direct_meters
 from ..engine.devices.meters.via_ha_integration import find_meter_candidates
-from ..engine.evaluation.forecast_accuracy import BUCKET_KEYS, HEATING_KIND, KINDS
+from ..engine.evaluation.forecast_accuracy import (
+    BUCKET_KEYS,
+    HEATING_KIND,
+    KINDS,
+    PV_CORRECTOR_KIND,
+)
 from ..engine.evaluation.plan_check import slot_saving
 from ..engine.evaluation.pv_corrections import BUILTIN as PV_CORRECTORS
 from ..engine.forecast.forecasters import BUILTIN as FORECASTERS
@@ -49,7 +54,7 @@ from .adjustments_ws import (
     websocket_adjustment_save,
 )
 from .batteries import BATTERY_SENSORS, TOTAL_SENSORS, TWIN_SENSOR
-from .day_review import websocket_day_review
+from .day_review import forecast_points, websocket_day_review, websocket_export
 from .ev_ws import websocket_ev_advice
 
 _LOGGER = logging.getLogger(__name__)
@@ -88,6 +93,7 @@ async def async_setup_panel(hass: HomeAssistant, version: str) -> None:
     websocket_api.async_register_command(hass, websocket_adjustment_delete)
     websocket_api.async_register_command(hass, websocket_ev_advice)
     websocket_api.async_register_command(hass, websocket_day_review)
+    websocket_api.async_register_command(hass, websocket_export)
     if "frontend" in hass.config.components:
         from homeassistant.components import panel_custom
         from homeassistant.components.http import StaticPathConfig
@@ -846,6 +852,25 @@ def websocket_history(
                 ]
                 for r in forecast.accuracy.results["consumption"]
                 if r["start"] >= since.isoformat()
+            ],
+            # Also checked afterwards, to set beside the measured lines:
+            # [time ms, PV forecast W] (shortest lead time, corrected)
+            "pv_verification": forecast_points(
+                forecast.accuracy.results,
+                f"{PV_CORRECTOR_KIND}{forecast.pv_corrector_key}"
+                if forecast.accuracy.results.get(
+                    f"{PV_CORRECTOR_KIND}{forecast.pv_corrector_key}"
+                )
+                else "pv",
+                since,
+                "late",
+            ),
+            # The batteries' plan when each slot started: [time ms, planned W]
+            "plan_verification": [
+                [int(t.timestamp() * 1000), r.get("plan_w")]
+                for r in entry.runtime_data.plan_check.records
+                if r["start"] >= since.isoformat()
+                and (t := dt_util.parse_datetime(r["start"])) is not None
             ],
             "accuracy": {
                 kind: {

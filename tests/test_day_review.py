@@ -99,3 +99,54 @@ async def test_websocket(hass, hass_ws_client) -> None:
     )
     msg = await client.receive_json()
     assert not msg["success"] and msg["error"]["code"] == "not_loaded"
+
+
+def test_export_rows(hass) -> None:
+    """Per history interval: measured beside the forecast slot it starts in."""
+    from custom_components.homebatteryassist.output.day_review import (
+        EXPORT_COLUMNS,
+        export_rows,
+        forecast_points,
+    )
+
+    start, _end = day_bounds(date(2026, 11, 23))
+    t0 = start.isoformat()
+    t1 = start.replace(minute=15).isoformat()
+    records = [
+        {"start": t0, "minutes": 15, "avg_w": 800.0, "pv_w": 0.0, "battery_w": -400.0},
+        {
+            "start": t1,
+            "minutes": 15,
+            "avg_w": 400.0,
+            "pv_w": 1000.0,
+            "battery_w": 600.0,
+        },
+    ]
+    results = {
+        "consumption": [
+            {"start": t0, "actual": 800.0, "pred": {"6-24h": 600.0, "0-1h": 750.0}}
+        ],
+        # hourly: both intervals lie in it
+        "pv": [{"start": t0, "actual": 500.0, "pred": {"1-2d": 400.0}}],
+        "price": [{"start": t0, "actual": 0.30, "pred": {"6-24h": 0.28}}],
+    }
+    plan = [{"start": t1, "plan_w": 500.0, "actual_w": 600.0}]
+    rows = export_rows(records, results, plan, "pv@x", start, "ahead")
+    assert len(rows) == 2 and len(rows[0]) == len(EXPORT_COLUMNS)
+    first = dict(zip(EXPORT_COLUMNS, rows[0], strict=True))
+    second = dict(zip(EXPORT_COLUMNS, rows[1], strict=True))
+    assert first["house_forecast_w"] == 600 and first["grid_w"] == 400
+    assert first["battery_planned_w"] is None and second["battery_planned_w"] == 500
+    # the consumption slot is as long as the gap to the next (none): at most 1 h
+    assert second["house_forecast_w"] == 600
+    assert first["pv_forecast_w"] == second["pv_forecast_w"] == 400
+    assert first["price"] == 0.30 and first["price_estimated"] == 0.28
+    assert second["grid_w"] == 0
+    # nothing before ``since``
+    assert (
+        export_rows(records, results, plan, "pv@x", start.replace(minute=20), "ahead")
+        == []
+    )
+    assert forecast_points(results, "pv", start, "late") == [
+        [int(start.timestamp() * 1000), 400.0]
+    ]

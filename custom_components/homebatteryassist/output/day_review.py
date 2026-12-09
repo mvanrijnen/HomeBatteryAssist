@@ -15,6 +15,8 @@ one, shortly before (0-1 h, else the nearest there is).
 
 from __future__ import annotations
 
+from bisect import bisect_right
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -163,6 +165,124 @@ def day_review(
     }
 
 
+def forecast_points(
+    results: dict[str, list[dict[str, Any]]],
+    kind: str,
+    since: datetime,
+    lead: str,
+) -> list[list[Any]]:
+    """[time ms, forecast] of one kind from ``since`` at the lead time."""
+    lo = since.isoformat()
+    out = []
+    for r in results.get(kind, []):
+        if r["start"] < lo:
+            continue
+        when = dt_util.parse_datetime(r["start"])
+        value = pick(r.get("pred") or {}, lead)
+        if when is not None and value is not None:
+            out.append([_ms(when), round(value, 4)])
+    return out
+
+
+def _slot_lookup(
+    rows: list[list[Any]], minutes: float
+) -> Callable[[int], list[Any] | None]:
+    """The row whose slot (start .. next start, at most ``minutes``) holds a time."""
+    starts = [row[0] for row in rows]
+    limit = minutes * 60000
+
+    def find(when: int) -> list[Any] | None:
+        i = bisect_right(starts, when) - 1
+        if i < 0:
+            return None
+        end = starts[i + 1] if i + 1 < len(starts) else starts[i] + limit
+        return rows[i] if when < min(end, starts[i] + limit) else None
+
+    return find
+
+
+# Columns of the export, in order (the dashboard translates them).
+EXPORT_COLUMNS = (
+    "start",
+    "minutes",
+    "house_w",
+    "house_forecast_w",
+    "pv_w",
+    "pv_forecast_w",
+    "battery_w",
+    "battery_planned_w",
+    "excluded_w",
+    "grid_w",
+    "price",
+    "price_estimated",
+)
+
+
+def export_rows(
+    records: list[dict[str, Any]],
+    results: dict[str, list[dict[str, Any]]],
+    plan_records: list[dict[str, Any]],
+    pv_kind: str,
+    since: datetime,
+    lead: str,
+) -> list[list[Any]]:
+    """Measured against forecast per history interval since ``since``.
+
+    One row per history record, columns ``EXPORT_COLUMNS`` (time in ms; W as
+    the interval's average; ``None`` where nothing is known). A forecast or
+    plan slot is matched to the interval that starts in it.
+    """
+
+    def kind_rows(kind: str) -> list[list[Any]]:
+        rows = []
+        for r in results.get(kind, []):
+            if (when := dt_util.parse_datetime(r["start"])) is not None:
+                rows.append(
+                    [_ms(when), pick(r.get("pred") or {}, lead), r.get("actual")]
+                )
+        return sorted(rows, key=lambda row: row[0])
+
+    house = _slot_lookup(kind_rows("consumption"), 60)
+    pv = _slot_lookup(kind_rows(pv_kind if results.get(pv_kind) else "pv"), 60)
+    price = _slot_lookup(kind_rows("price"), 60)
+    plan = _slot_lookup(
+        sorted(
+            [_ms(t), r.get("plan_w")]
+            for r in plan_records
+            if (t := dt_util.parse_datetime(r["start"])) is not None
+        ),
+        60,
+    )
+    lo = since.isoformat()
+    out = []
+    for r in records:
+        if r["start"] < lo or (when := dt_util.parse_datetime(r["start"])) is None:
+            continue
+        ms = _ms(when)
+        h = float(r.get("avg_w") or 0.0)
+        p = float(r.get("pv_w") or 0.0)
+        b = float(r.get("battery_w") or 0.0)
+        e = float(r.get("excluded_w") or 0.0)
+        fh, fp, fr, pl = house(ms), pv(ms), price(ms), plan(ms)
+        out.append(
+            [
+                ms,
+                r.get("minutes"),
+                round(h),
+                None if fh is None or fh[1] is None else round(fh[1]),
+                round(p),
+                None if fp is None or fp[1] is None else round(fp[1]),
+                round(b),
+                None if pl is None or pl[1] is None else round(pl[1]),
+                round(e),
+                round(h - p + e + b),
+                None if fr is None else fr[2],
+                None if fr is None else fr[1],
+            ]
+        )
+    return out
+
+
 def first_day(records: list[dict[str, Any]]) -> str | None:
     """The oldest local day with history."""
     if not records:
@@ -206,3 +326,41 @@ def websocket_day_review(
     review["first_day"] = first_day(data.history.records)
     review["price_unit"] = getattr(forecast, "price_unit", None)
     connection.send_result(msg["id"], review)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/export",
+        vol.Optional("days", default=7): vol.All(int, vol.Range(min=1, max=28)),
+        vol.Optional("lead", default="ahead"): vol.In(tuple(LEADS)),
+    }
+)
+@callback
+def websocket_export(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Measured against forecast per interval, for the dashboard's export."""
+    from .panel import _loaded_entry
+
+    if (entry := _loaded_entry(hass)) is None:
+        connection.send_error(msg["id"], "not_loaded", f"{NAME} is not loaded")
+        return
+    data = entry.runtime_data
+    forecast = data.forecast
+    since = dt_util.start_of_local_day() - timedelta(days=msg["days"] - 1)
+    connection.send_result(
+        msg["id"],
+        {
+            "columns": EXPORT_COLUMNS,
+            "rows": export_rows(
+                data.history.records,
+                forecast.accuracy.results,
+                data.plan_check.records,
+                f"{PV_CORRECTOR_KIND}{forecast.pv_corrector_key}",
+                dt_util.as_utc(since),
+                msg["lead"],
+            ),
+            "lead": msg["lead"],
+            "price_unit": getattr(forecast, "price_unit", None),
+        },
+    )
