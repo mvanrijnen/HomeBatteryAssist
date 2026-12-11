@@ -86,6 +86,7 @@ from ...const import (
 )
 from ..explain import DecisionLog
 from ..units import parse_float, state_to_watts
+from . import standby
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -284,6 +285,9 @@ class BatteryState:
     config: BatteryConfig
     soc: float | None  # %
     power_w: float | None  # + charging / - discharging
+    # Its own standby use (W, learned; 0 = not known): the plans let an idle
+    # battery lose this much.
+    standby_w: float = 0.0
 
     @property
     def available(self) -> bool:
@@ -475,6 +479,9 @@ class BatteryStats(TypedDict):
     # and the measured efficiency: {"date", "charged", "discharged", "stored",
     # "value"}.
     days: NotRequired[list[dict[str, Any]]]
+    # Its own standby use, learned from its state of charge while idle
+    # (``standby.learn``).
+    standby: NotRequired[dict[str, Any]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -641,6 +648,10 @@ class BatteryInput:
         # The phase the plan is in now (``plan_phases.Phase``: kind, reason,
         # end), if any.
         self.plan_reason: Callable[[], Any] = lambda: None
+        # Who steers a real battery now (set by the setup when the control
+        # loop runs): "hba" (HomeBatteryAssist), "guard" (HomeBatteryAssist
+        # tops it up to its minimum) or "own" (its own control).
+        self.steered_by: Callable[[str], str] = lambda _battery_id: "own"
         # battery id -> explained activity, and a pending change with its timer
         self._activity: dict[str, str] = {}
         self._pending: dict[str, tuple[str, datetime, CALLBACK_TYPE]] = {}
@@ -696,6 +707,10 @@ class BatteryInput:
                     # The counters start again: so does today's value.
                     day["value"] = 0.0
                     day["value_kwh"] = 0.0
+            # The standby use is learned from one step to the next while
+            # idle; what happened while Home Assistant was off is unknown.
+            stats.get("standby", {}).pop("anchor", None)
+            stats.get("standby", {}).pop("soc", None)
             days = stats.get("days") or []
             if days and "value" not in days[-1]:
                 # A day start from before the value per day: today counts
@@ -743,9 +758,21 @@ class BatteryInput:
 
     def plan_states(self) -> list[BatteryState]:
         """The batteries HomeBatteryAssist plans for: all, except the real
-        batteries that have a twin (the twin is planned in their place)."""
+        batteries that have a twin (the twin is planned in their place); a
+        real battery with its learned standby use."""
         twinned = twinned_ids(self.configs)
-        return [s for s in self.states.values() if s.config.id not in twinned]
+        return [
+            replace(s, standby_w=w)
+            if (w := self.standby_w(s.config.id)) is not None
+            else s
+            for s in self.states.values()
+            if s.config.id not in twinned
+        ]
+
+    def standby_w(self, battery_id: str) -> float | None:
+        """A real battery's learned standby use (W), None until known."""
+        stats = self.stats.get(battery_id)
+        return standby.standby_w(stats.get("standby")) if stats else None
 
     def sync_twin(self, battery_id: str) -> float | None:
         """Set a twin to its real battery's state of charge now; the new
@@ -1013,6 +1040,14 @@ class BatteryInput:
                 )
 
         self._count_energy(config.id, when, state.power_w)
+        if not config.virtual:
+            standby.learn(
+                self.stats[config.id].setdefault("standby", {}),
+                when,
+                state.soc,
+                state.power_w,
+                config.capacity_kwh,
+            )
         if state.soc is not None and self._full_reached(config.id, state.soc):
             self.stats[config.id]["last_full_charge"] = when.isoformat()
             self._decisions.async_log(
@@ -1348,6 +1383,18 @@ class BatteryInput:
         )
         reason = (getattr(phase, "reason", "") or "") if fits else ""
         prefix = "vplan" if config.virtual else "plan"
+        if not config.virtual and compare != "same":
+            try:
+                steered = self.steered_by(config.id)
+            except Exception:  # an explanation never breaks the measurement
+                _LOGGER.exception("Steering state failed")
+                steered = "own"
+            if steered == "guard":
+                # Not a deviation of HomeBatteryAssist's control: it tops the
+                # battery up to its minimum (told on its own already).
+                return {"plan": "@plan_guard", "reason": "", "plan_end": None}
+            if steered == "hba":
+                prefix = "cplan"
         return {
             "plan": f"@{prefix}_{compare}{'_why' if reason else ''}",
             "reason": reason,
@@ -1449,7 +1496,9 @@ class BatteryInput:
             name=config.name,
             start=clock(start),
             end=clock(ended),
-            energy=f"{kwh:.1f} kWh",
+            energy=f"{kwh:.1f} kWh".replace(
+                ".", "," if (self.hass.config.language or "").startswith("nl") else "."
+            ),
             why=f"@stop_{why}",
             idle=f"@idle_{idle}",
             **self._until(config, "idle", plan.pop("plan_end")),

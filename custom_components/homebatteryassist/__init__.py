@@ -652,6 +652,18 @@ async def async_setup_entry(
             )
             control.async_start()
             entry.async_on_unload(control.async_stop_all)
+
+            def _steered_by(battery_id: str, control: ControlLoop = control) -> str:
+                """Who steers a real battery now, for its explanations."""
+                if battery_id in control.guarding:
+                    return "guard"
+                if battery_id in control.controllers and not control.holding.get(
+                    battery_id
+                ):
+                    return "hba"
+                return "own"
+
+            batteries.steered_by = _steered_by
             entry.async_on_unload(
                 hass.bus.async_listen_once(
                     EVENT_HOMEASSISTANT_STOP, control.async_stop_all

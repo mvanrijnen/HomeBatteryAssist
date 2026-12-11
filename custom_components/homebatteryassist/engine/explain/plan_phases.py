@@ -30,6 +30,9 @@ from .money import format_money
 
 ACTIVE_W = 100.0  # below this a battery counts as idle
 KINDS = ("discharge", "charge_grid", "charge_pv", "grid_only")
+# A grid charge that ends at most this far (%) over the minimum is the top-up
+# for the batteries' own standby use (to STANDBY_ABOVE over it).
+STANDBY_TOPUP_PCT = 1.5
 FIXED_MODES = ("time_slots", "manual")
 
 DAYS = {
@@ -44,6 +47,7 @@ TEXT = {
         "charge_grid": "stroom is dan goedkoop ({price} per kWh), later duurder (tot {later} per kWh)",
         "charge_grid_plain": "stroom is dan goedkoop ({price} per kWh)",
         "charge_grid_needed": "laden uit het net ({price} per kWh) voor volladen of de reserve",
+        "charge_grid_standby": "bijladen tot de minimale vulling: het eigen stand-by verbruik van de batterij brengt haar eronder (stroom dan {price} per kWh)",
         "charge_pv": "zonnestroom die anders naar het net gaat (levert {price} per kWh op)",
         "grid_only_save": "de batterijen bewaren hun energie voor {when} (stroom dan {price} per kWh)",
         "grid_only_wait": "de batterijen wachten op goedkopere stroom om te laden ({when})",
@@ -60,6 +64,7 @@ TEXT = {
         "charge_grid": "power is cheap then ({price} per kWh), more expensive later (up to {later} per kWh)",
         "charge_grid_plain": "power is cheap then ({price} per kWh)",
         "charge_grid_needed": "charging from the grid ({price} per kWh) for a full charge or the reserve",
+        "charge_grid_standby": "a top-up to the minimum charge: the battery's own standby use takes it below (power then {price} per kWh)",
         "charge_pv": "solar power that would otherwise go to the grid (earns {price} per kWh)",
         "grid_only_save": "the batteries keep their energy for {when} (power then {price} per kWh)",
         "grid_only_wait": "the batteries wait for cheaper power to charge ({when})",
@@ -165,6 +170,12 @@ def _reason(
             return text["discharge_export"].format(price=_money(value, lang, currency))
         return text["discharge_price"].format(price=_money(price, lang, currency))
     if kind == "charge_grid":
+        if max(s.soc for s, _ in run) <= floor_soc + STANDBY_TOPUP_PCT:
+            # Only up to just over the minimum: the top-up for the
+            # batteries' own standby use (``battery_plan.finalise``).
+            return text["charge_grid_standby"].format(
+                price=_money(price, lang, currency)
+            )
         later = [
             s.price
             for s in slots

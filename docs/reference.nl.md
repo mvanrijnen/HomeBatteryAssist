@@ -377,6 +377,7 @@ Wat HomeBatteryAssist aanmaakt (namen zoals in Home Assistant).
 | Geladen energie | Sensor |
 | Ontladen energie | Sensor |
 | Laatste volledige oplading | Sensor |
+| Stand-by verbruik (gemeten) | Sensor |
 | Capaciteit | Sensor |
 | Rendement laden en ontladen (gemeten) | Sensor |
 | Vulling batterijen | Sensor |

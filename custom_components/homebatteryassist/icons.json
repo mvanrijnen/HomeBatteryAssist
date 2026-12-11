@@ -87,6 +87,9 @@
       "battery_capacity": {
         "default": "mdi:battery-heart-variant"
       },
+      "battery_standby_use": {
+        "default": "mdi:battery-clock-outline"
+      },
       "battery_efficiency_measured": {
         "default": "mdi:battery-sync"
       },

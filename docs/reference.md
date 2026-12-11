@@ -377,6 +377,7 @@ What HomeBatteryAssist creates (names as shown in Home Assistant).
 | Charged energy | Sensor |
 | Discharged energy | Sensor |
 | Last full charge | Sensor |
+| Standby use (measured) | Sensor |
 | Capacity | Sensor |
 | Round-trip efficiency (measured) | Sensor |
 | Batteries state of charge | Sensor |

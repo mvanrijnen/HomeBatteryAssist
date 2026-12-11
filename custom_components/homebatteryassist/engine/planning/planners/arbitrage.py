@@ -46,6 +46,7 @@ from typing import ClassVar
 from homeassistant.util import dt as dt_util
 
 from .base import (
+    STANDBY_BELOW,
     Planner,
     PlannerInput,
     PlannerResult,
@@ -70,6 +71,11 @@ STICK_MARGIN = 0.01
 # over this many levels around the planned stored energy (3 % of the usable
 # range: one level alone is noisy with the fractional choices).
 WORTH_LEVELS = 3
+# The batteries' own standby use may take them this far (% of the capacity)
+# under their minimum before it costs RESERVE_PENALTY per kWh: a top-up is
+# planned at the cheapest moment before (the final check tops up only from
+# STANDBY_BELOW, so it is not needed then).
+STANDBY_SLACK = STANDBY_BELOW / 2
 
 
 class _Powers(list[float]):
@@ -109,6 +115,23 @@ def _optimise(data: PlannerInput, allow_export: bool, penalty: float = 0.0) -> _
     step = span / SOC_STEPS
     levels = SOC_STEPS + 1
     count = len(slots)
+    # The batteries' own standby use: the levels count the stored energy
+    # plus what standby took until then (``drift``), so a charge choice is
+    # the same in every slot; after slot t a level below ``short[t]`` is
+    # more than STANDBY_SLACK under the minimum and costs like a missing
+    # reserve: the plan tops up before, at the cheapest moment.
+    drift: list[float] = []
+    lost = 0.0
+    for s in slots:
+        lost += battery.standby_wh(s.hours)
+        drift.append(lost)
+    slack = STANDBY_SLACK * battery.capacity_wh / 100
+    short = [
+        min(math.ceil((d - slack) / step - 1e-9), levels - 1)
+        if step > 0 and d > slack
+        else 0
+        for d in drift
+    ]
 
     def level(wh: float) -> int:
         """The lowest level at or above ``wh`` stored."""
@@ -203,6 +226,15 @@ def _optimise(data: PlannerInput, allow_export: bool, penalty: float = 0.0) -> _
         current = [[0.0] * levels for _ in flags]
         reserve = night[t]
         normal = max(reserve, peak_level)  # discharging below: restricted
+        lowest = short[t]
+
+        def drifted(j: float, lowest: int = lowest) -> float:
+            """What ending the slot at level ``j`` costs for the standby use
+            taking the batteries under their minimum."""
+            if j >= lowest:
+                return 0.0
+            return (lowest - j) * step / 1000 * RESERVE_PENALTY
+
         above_peak = max(net - data.peak_w, 0.0) if data.peak_w > 0 else 0.0
         # A periodic full charge in this slot (finalise adds it anyway): no
         # choice charges less than that.
@@ -267,6 +299,7 @@ def _optimise(data: PlannerInput, allow_export: bool, penalty: float = 0.0) -> _
                     )
                     if slot.reserve_due and j < reserve:
                         cost += (reserve - j) * step / 1000 * RESERVE_PENALTY
+                    cost += drifted(j)
                     if cost < best:
                         best, best_j, best_kind = cost, j, ""
                 # Covering the house load exactly: discharge just that, also
@@ -309,6 +342,7 @@ def _optimise(data: PlannerInput, allow_export: bool, penalty: float = 0.0) -> _
                     )
                     if slot.reserve_due and target < reserve:
                         cost += (reserve - target) * step / 1000 * RESERVE_PENALTY
+                    cost += drifted(target)
                     if cost < best:
                         best, best_j, best_kind = cost, target, "cover"
                 # Storing the solar surplus exactly: charge just that, also
@@ -338,6 +372,7 @@ def _optimise(data: PlannerInput, allow_export: bool, penalty: float = 0.0) -> _
                     )
                     if slot.reserve_due and target < reserve:
                         cost += (reserve - target) * step / 1000 * RESERVE_PENALTY
+                    cost += drifted(target)
                     if cost < best:
                         best, best_j, best_kind = cost, target, "surplus"
                 # Charging at the slot's full power (also from the grid),
@@ -382,6 +417,7 @@ def _optimise(data: PlannerInput, allow_export: bool, penalty: float = 0.0) -> _
                     )
                     if slot.reserve_due and target < reserve:
                         cost += (reserve - target) * step / 1000 * RESERVE_PENALTY
+                    cost += drifted(target)
                     if cost < best:
                         best, best_j, best_kind = cost, target, "max"
                 current[flag][i] = best
@@ -400,8 +436,10 @@ def _optimise(data: PlannerInput, allow_export: bool, penalty: float = 0.0) -> _
     # price anyone can use.
     sane = 3 * max((abs(s.price) for s in slots), default=0.0) + 0.1
     for t, slot in enumerate(slots):
-        before = stored
-        i = min(max(round((stored - battery.floor_wh) / step), 0), levels - 1)
+        # The level counts the standby use so far (see ``drift``).
+        taken = drift[t - 1] if t > 0 else 0.0
+        before = stored + taken
+        i = min(max(round((before - battery.floor_wh) / step), 0), levels - 1)
         j = best_next[t][flag][i]
         kind = kinds[t][flag][i]
         if kind == "max":
@@ -417,7 +455,7 @@ def _optimise(data: PlannerInput, allow_export: bool, penalty: float = 0.0) -> _
             power = -min(max(slot.net_w, 0.0), discharge_room(data, slot, stored))
         else:
             target = battery.floor_wh + int(j) * step
-            delta = target - stored if j != i else 0.0
+            delta = target - before if j != i else 0.0
             power = (
                 delta / (slot.hours * eff) if delta >= 0 else delta * eff / slot.hours
             )
@@ -425,13 +463,14 @@ def _optimise(data: PlannerInput, allow_export: bool, penalty: float = 0.0) -> _
         if not allow_export and power < 0:
             power = max(power, -max(slot.net_w, 0.0))  # own use: no export
         stored += power * slot.hours * eff if power >= 0 else power * slot.hours / eff
-        flag = after(flag, (stored - battery.floor_wh) / step)
+        stored = max(stored - battery.standby_wh(slot.hours), 0.0)
+        flag = after(flag, (stored + drift[t] - battery.floor_wh) / step)
         powers.append(power)
         powers.thresholds.append(
             _thresholds(
                 rest[t][flag],
                 (before - battery.floor_wh) / step if step > 0 else 0.0,
-                (stored - battery.floor_wh) / step if step > 0 else 0.0,
+                (stored + drift[t] - battery.floor_wh) / step if step > 0 else 0.0,
                 step,
                 eff,
                 data.cycle_cost + extra + slot.price_margin,

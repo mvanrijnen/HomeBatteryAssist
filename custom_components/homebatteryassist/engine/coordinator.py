@@ -1461,6 +1461,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         return SimpleNamespace(
             soc=state.soc,
             config=state.config,
+            standby_w=getattr(state, "standby_w", 0.0),
             charge_factor=min(warm, limited),
             discharge_factor=warm if t["discharge"] else 1.0,
             temperature_c=celsius,

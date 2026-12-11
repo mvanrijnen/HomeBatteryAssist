@@ -51,6 +51,15 @@ class PlannerSlot:
         return self.house_w - self.pv_w
 
 
+# A battery's own standby use takes it slowly below its minimum when idle.
+# The plans keep it within STANDBY_BELOW % under its minimum (arbitrage at
+# the cheapest moment before, the final check where it would go further)
+# and top it up to STANDBY_ABOVE % over it, before the live minimum guard
+# (1 % under) has to.
+STANDBY_BELOW = 0.75  # %
+STANDBY_ABOVE = 1.0  # %
+
+
 @dataclass(frozen=True, slots=True)
 class PackMember:
     """One battery of the pack (for the final check: a full battery takes
@@ -68,6 +77,8 @@ class PackMember:
     # keeps its night / peak reserve, not one battery for all of them.
     night_floor_wh: float = 0.0
     peak_floor_wh: float = 0.0
+    # Its own standby use (W): an idle battery loses this much.
+    standby_w: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +100,13 @@ class PlannerBattery:
     # The charge hysteresis holds now: the battery was full and has not
     # dropped below the band since (no charging until it has).
     held: bool = False
+    # Their own standby use together (W): the stored energy drifts down by
+    # this much, also when idle (``standby_wh``).
+    standby_w: float = 0.0
+
+    def standby_wh(self, hours: float) -> float:
+        """What the batteries lose by themselves in ``hours``."""
+        return max(self.standby_w, 0.0) * max(hours, 0.0)
 
 
 @dataclass(frozen=True, slots=True)

@@ -40,6 +40,8 @@ from .planners import (
 )
 from .planners import PlannerSlot as _InSlot
 from .planners.base import (
+    STANDBY_ABOVE,
+    STANDBY_BELOW,
     Outlook,
     PackMember,
     discharge_room,
@@ -195,6 +197,7 @@ class _Pack:
     peak_floor: float = 0.0  # Wh at the peak reserve (0 = off)
     members: tuple[PackMember, ...] = ()
     held: bool = False  # charge hysteresis holds now (was full, still in band)
+    standby: float = 0.0  # W the batteries lose by themselves together
 
 
 def _pack(
@@ -298,13 +301,21 @@ def _pack(
                 getattr(s.config, "id", ""),
                 one(s, rules.night_reserve_soc),
                 one(s, rules.peak_reserve_soc),
+                _standby(s),
             )
             for s in usable
         )
         if len(usable) > 1
         else (),
         held=is_held,
+        standby=sum(_standby(s) for s in usable),
     )
+
+
+def _standby(state: Any) -> float:
+    """A battery's own standby use (W) to plan with."""
+    watts = getattr(state, "standby_w", 0.0) or 0.0
+    return watts if math.isfinite(watts) and watts > 0 else 0.0
 
 
 def reach_times(
@@ -625,6 +636,7 @@ def planner_input(
             pack.peak_floor,
             pack.members,
             pack.held,
+            pack.standby,
         ),
         rules,
         cycle_cost,
@@ -727,6 +739,14 @@ def finalise(
             # full charge itself, but still the rest of the request.
             requested = max(requested, extra)
         hours = slot.hours
+        # The batteries' own standby use: where it would take a battery that
+        # is not discharging below its minimum, it is topped up here (as the
+        # live minimum guard would do; arbitrage plans it earlier, cheaper).
+        topup = 0.0
+        if requested >= 0 and battery.standby_w > 0:
+            topup = _standby_topup(battery, member_wh, stored, hours, eff)
+            if topup > requested:
+                requested = min(topup, slot.max_charge_w)
         power = 0.0
         if requested > 0:
             power = min(
@@ -742,8 +762,9 @@ def finalise(
                 and slot.price is not None
                 and slot.price > rules.max_charge_price
             ):
-                # Only surplus PV (and a periodic full charge).
-                power = min(power, max(extra, -slot.net_w, 0.0))
+                # Only surplus PV (and a periodic full charge, a top-up to
+                # the minimum).
+                power = min(power, max(extra, topup, -slot.net_w, 0.0))
         elif requested < 0 and (fixed or may_discharge(rules, slot.price)):
             power = -min(
                 -requested,
@@ -765,9 +786,15 @@ def finalise(
                 peak=data.peak_w > 0,
                 peak_excess=max(slot.net_w - data.peak_w, 0.0),
             )
+            if battery.standby_w > 0:
+                member_wh = [
+                    max(wh - m.standby_w * hours, 0.0)
+                    for m, wh in zip(battery.members, member_wh, strict=True)
+                ]
             stored = sum(member_wh)
         else:
             stored += power * hours * eff if power >= 0 else power * hours / eff
+            stored = max(stored - battery.standby_wh(hours), 0.0)
         grid = slot.net_w + power
         use_above, charge_below = (
             thresholds[index] if index < len(thresholds) else (None, None)
@@ -834,6 +861,31 @@ def finalise(
         keep_wh=keep,
         overflow_per_kwh=overflow,
     )
+
+
+def _standby_topup(
+    battery: Any, member_wh: list[float], stored: float, hours: float, eff: float
+) -> float:
+    """The charge power (W) that keeps the batteries at their minimum
+    despite their standby use in a slot of ``hours``: 0 while their drift
+    stays within ``STANDBY_BELOW`` % under it, else up to ``STANDBY_ABOVE``
+    % over it (as the live minimum guard)."""
+    if member_wh:
+        need = 0.0
+        for m, wh in zip(battery.members, member_wh, strict=True):
+            low = wh - m.standby_w * hours
+            if (
+                m.standby_w > 0
+                and low < m.floor_wh - STANDBY_BELOW * m.capacity_wh / 100
+            ):
+                target = m.floor_wh + STANDBY_ABOVE * m.capacity_wh / 100
+                need += (target - low) / (hours * m.efficiency)
+        return need
+    low = stored - battery.standby_wh(hours)
+    if low >= battery.floor_wh - STANDBY_BELOW * battery.capacity_wh / 100:
+        return 0.0
+    target = battery.floor_wh + STANDBY_ABOVE * battery.capacity_wh / 100
+    return (target - low) / (hours * eff)
 
 
 def _charge_room(

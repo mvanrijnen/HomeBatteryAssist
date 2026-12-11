@@ -1502,6 +1502,9 @@
       "battery_last_full_charge": {
         "name": "Laatste volledige oplading"
       },
+      "battery_standby_use": {
+        "name": "Stand-by verbruik (gemeten)"
+      },
       "battery_capacity": {
         "name": "Capaciteit"
       },

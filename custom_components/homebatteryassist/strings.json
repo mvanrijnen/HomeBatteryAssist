@@ -1502,6 +1502,9 @@
       "battery_last_full_charge": {
         "name": "Last full charge"
       },
+      "battery_standby_use": {
+        "name": "Standby use (measured)"
+      },
       "battery_capacity": {
         "name": "Capacity"
       },

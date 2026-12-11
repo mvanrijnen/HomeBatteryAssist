@@ -183,6 +183,19 @@ BATTERY_SENSORS: tuple[BatterySensorDescription, ...] = (
         ),
     ),
     BatterySensorDescription(
+        key="battery_standby_use",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_display_precision=1,
+        # Learned from its state of charge while idle; the plans count it.
+        value_fn=lambda b, s: b.standby_w(s.config.id),
+        attrs_fn=lambda b, s: {
+            "samples": len(b.stats[s.config.id].get("standby", {}).get("samples", []))
+        },
+    ),
+    BatterySensorDescription(
         key="battery_capacity",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda b, s: s.config.capacity_kwh,
