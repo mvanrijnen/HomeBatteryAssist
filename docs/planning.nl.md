@@ -120,9 +120,9 @@ Wat elke batterij doet, wordt ook als periodes uitgelegd — sinds wanneer ze la
 
 **Het plan in het kort** (dashboard *Overzicht*, sensor *Uitleg plan*): een paar regels die er altijd staan —
 
-- **Nu**: wat de batterijen doen, tot wanneer en waarom, met de prijs nu en de **drempelprijzen** van het plan, bijv. *Wachten tot ma 08:00: de batterijen bewaren hun energie voor ma 16:00 (stroom dan € 0,50 per kWh). Stroom kost nu € 0,412 per kWh. Gebruiken van de batterijen loont pas boven € 0,474 per kWh, laden uit het net onder € 0,301 (na verlies, slijtage en marge).*
+- **Nu**: wat de batterijen doen, tot wanneer en waarom, met de prijs nu en de **drempelprijzen** van het plan, bijv. *Wachten tot ma 08:00: de batterijen bewaren hun energie voor ma 16:00 (stroom dan € 0,50 per kWh). Stroom kost nu € 0,412 per kWh. Gebruiken van de batterijen loont pas boven € 0,474 per kWh, laden uit het net onder € 0,301 (na verlies, slijtage en marge).* Wachten de batterijen met duidelijk meer energie dan dat volgende leveren vraagt, dan staat erbij hoeveel het vraagt en waarvoor de rest blijft: later leveren, het eigen stand-by verbruik van de batterijen tot het einde van het plan, of daarna (bijv. *Daarvoor is 2,3 kWh nodig van de 4,5 kWh boven het minimum; de rest blijft als buffer voor het eigen stand-by verbruik van de batterijen (verwacht 1,5 kWh tot ma 14:15).*).
 - **Straks**: de volgende verandering, met de energie en de reden;
-- **Plan**: de periodes van laden en leveren in één regel en de verwachte winst tegenover geen batterij;
+- **Plan**: de periodes van laden en leveren in één regel en de verwachte winst tegenover geen batterij; is het plan duurder dan geen batterij en kost het eigen stand-by verbruik van de batterijen alleen al zoveel, dan staat dat erbij (met weinig prijsverschil om te verdienen kan een batterij die zelf 17 W gebruikt meer kosten dan ze oplevert);
 - **Zon**: de zonne-opbrengst die vandaag nog en morgen verwacht wordt, en het overschot dat de batterijen kunnen opslaan;
 - **Goedkoopst**: de goedkoopste gepubliceerde prijs vanaf nu en tot wanneer de prijzen gepubliceerd zijn.
 

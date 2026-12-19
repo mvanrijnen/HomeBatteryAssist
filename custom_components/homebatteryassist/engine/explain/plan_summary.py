@@ -24,12 +24,24 @@ from typing import Any
 
 from homeassistant.util import dt as dt_util
 
-from ..planning.battery_plan import BatteryPlan, PlanSlot
+from ..planning.battery_plan import MODE_NOM, BatteryPlan, PlanSlot
 from .money import format_money
-from .plan_phases import DAYS, Phase, current_and_next, reason_now, slot_parts
+from .plan_phases import (
+    ACTIVE_W,
+    DAYS,
+    Phase,
+    current_and_next,
+    reason_now,
+    slot_parts,
+)
 
 MAX_SPANS = 3  # periods per kind in the plan line
 STATE_MAX = 255  # Home Assistant's limit for a state
+# Waiting to supply: the stored energy is explained in parts when the next
+# supply takes at most this share of what is above the minimum.
+KEEP_PART = 0.75
+STANDBY_SHARE = 0.25  # the rest counts as standby buffer when it eats this much
+MIN_STANDBY_WH = 100.0  # standby use worth naming in the plan line
 
 TEXT = {
     "nl": {
@@ -74,8 +86,13 @@ TEXT = {
         },
         "more": "(+{n})",
         "nothing": "Geen laden of leveren gepland",
+        "keep_part": "Daarvoor is {use} nodig van de {have} boven het minimum; de rest blijft als buffer voor {rest}.",
+        "rest_later": "later leveren ({when})",
+        "rest_standby": "het eigen stand-by verbruik van de batterijen (verwacht {kwh} tot {end})",
+        "rest_end": "na {end}",
         "saves": "verwachte winst tot {end}: {amount} tegenover geen batterij",
         "costs": "verwacht tot {end}: {amount} duurder dan geen batterij",
+        "costs_standby": "door het eigen stand-by verbruik van de batterijen ({kwh}, ongeveer {amount})",
         "sun": "verwacht vandaag nog {today}, morgen {tomorrow}; overschot voor de batterijen vandaag {surplus_today}, morgen {surplus_tomorrow}.",
         "cheapest": "{span}: {price} per kWh · prijzen bekend tot {until}.",
         "cheapest_open": "{span}: {price} per kWh.",
@@ -122,8 +139,13 @@ TEXT = {
         },
         "more": "(+{n})",
         "nothing": "No charging or supplying planned",
+        "keep_part": "{use} of the {have} above the minimum is needed for that; the rest stays as a buffer for {rest}.",
+        "rest_later": "supplying later ({when})",
+        "rest_standby": "the batteries' own standby use (expected {kwh} until {end})",
+        "rest_end": "after {end}",
         "saves": "expected saving until {end}: {amount} compared with no battery",
         "costs": "expected until {end}: {amount} more than no battery",
+        "costs_standby": "from the batteries' own standby use ({kwh}, about {amount})",
         "sun": "expected {today} more today, {tomorrow} tomorrow; surplus for the batteries {surplus_today} today, {surplus_tomorrow} tomorrow.",
         "cheapest": "{span}: {price} per kWh · prices known until {until}.",
         "cheapest_open": "{span}: {price} per kWh.",
@@ -190,6 +212,85 @@ def _span(start: datetime, end: datetime, lang: str, now: datetime) -> str:
     return f"{_at(start, lang, now)}-{dt_util.as_local(end):%H:%M}"
 
 
+def _soc_before(
+    plan: BatteryPlan | None, slots: Sequence[PlanSlot], index: int
+) -> float | None:
+    """The state of charge (%) at the start of ``slots[index]`` (slot SoCs
+    are at their end; the first starts at the plan's ``start_soc``)."""
+    if index > 0:
+        return slots[index - 1].soc
+    return plan.start_soc if plan is not None else None
+
+
+def _standby_drift(
+    plan: BatteryPlan | None, slots: Sequence[PlanSlot], after: datetime
+) -> tuple[float, float]:
+    """What the batteries lose while idle from ``after`` to the end of the
+    plan (their own standby use, which the plans count): Wh and its value
+    (the plan's value of stored energy, else the slot's price)."""
+    if plan is None or plan.capacity_kwh <= 0:
+        return 0.0, 0.0
+    wh = value = 0.0
+    for index, slot in enumerate(slots):
+        if slot.end <= after or abs(slot.power_w) > ACTIVE_W:
+            continue
+        before = _soc_before(plan, slots, index)
+        if before is None or before <= slot.soc:
+            continue
+        lost = (before - slot.soc) / 100 * plan.capacity_kwh * 1000
+        wh += lost
+        per_kwh = plan.value_per_kwh or slot.price or 0.0
+        value += lost / 1000 * per_kwh
+    return wh, value
+
+
+def _keep_part(
+    plan: BatteryPlan | None,
+    slots: Sequence[PlanSlot],
+    now: datetime,
+    phase: Phase,
+    mode: str,
+    floor_soc: float,
+    lang: str,
+    currency: str | None,
+) -> str | None:
+    """Waiting to supply later with clearly less than is stored: how much the
+    next supply takes and what the rest is kept for (supplying later, the
+    batteries' own standby use, or after the end of the plan)."""
+    if phase.kind != "grid_only" or mode == MODE_NOM or plan is None:
+        return None
+    if plan.capacity_kwh <= 0:
+        return None
+    index = next((i for i, s in enumerate(slots) if s.start <= now < s.end), None)
+    soc = _soc_before(plan, slots, index) if index is not None else None
+    if soc is None or soc <= floor_soc + 1:
+        return None
+    have = (soc - floor_soc) / 100 * plan.capacity_kwh * 1000
+    following = current_and_next(
+        slots, "discharge", now, mode, floor_soc, lang, currency
+    )[1]
+    if following is None or following.start < phase.end:
+        return None
+    if following.wh > KEEP_PART * have:
+        return None
+    text = TEXT[lang]
+    later = next(
+        (a for a, _ in _runs(slots, "discharge", now) if a >= following.end), None
+    )
+    end = _at(slots[-1].end, lang, now)
+    if later is not None:
+        rest = text["rest_later"].format(when=_at(later, lang, now))
+    else:
+        standby, _ = _standby_drift(plan, slots, following.end)
+        if standby >= STANDBY_SHARE * (have - following.wh):
+            rest = text["rest_standby"].format(kwh=_kwh(standby, lang), end=end)
+        else:
+            rest = text["rest_end"].format(end=end)
+    return text["keep_part"].format(
+        use=_kwh(following.wh, lang), have=_kwh(have, lang), rest=rest
+    )
+
+
 def _now_line(
     slots: Sequence[PlanSlot],
     now: datetime,
@@ -197,6 +298,7 @@ def _now_line(
     floor_soc: float,
     lang: str,
     currency: str | None,
+    plan: BatteryPlan | None = None,
 ) -> tuple[str, str, Phase | None]:
     """The ``now`` line, its short form (the sensor state: what the
     batteries do, the price now and the thresholds) and the phase now."""
@@ -213,6 +315,9 @@ def _now_line(
             kind=text["kind"][phase.kind], until=until, reason=phase.reason
         )
         short = text["short"].format(kind=text["kind"][phase.kind], until=until)
+        part = _keep_part(plan, slots, now, phase, mode, floor_soc, lang, currency)
+        if part:
+            line += " " + part
     kind = phase.kind if phase else None
     use = slot.use_above
     charge = slot.charge_below
@@ -325,6 +430,15 @@ def _plan_line(
                 end=end, amount=format_money(abs(saving), currency, lang)
             )
         )
+        if saving < 0:
+            # Worse than no battery: say so when the batteries' own standby
+            # use alone costs that much (no price spread to earn it back).
+            standby, value = _standby_drift(plan, slots, now)
+            if standby >= MIN_STANDBY_WH and value >= abs(saving):
+                line += ", " + text["costs_standby"].format(
+                    kwh=_kwh(standby, lang),
+                    amount=format_money(value, currency, lang),
+                )
     return line + "."
 
 
@@ -414,7 +528,9 @@ def plan_summary(
     ``power_limits``: per battery planned with less power for its
     temperature its name, temperature and powers (``ForecastCoordinator``)."""
     lang = _lang(language)
-    now_text, short, current = _now_line(slots, now, mode, floor_soc, lang, currency)
+    now_text, short, current = _now_line(
+        slots, now, mode, floor_soc, lang, currency, plan
+    )
     slot = next((s for s in slots if s.start <= now < s.end), None)
     out: dict[str, Any] = {
         "now": now_text,
