@@ -108,3 +108,19 @@ def test_standby_not_named_when_it_does_not_explain_the_loss():
     nl = _summary(_plan(drift=0.25, saving=-1.00))
     assert "duurder dan geen batterij." in nl["plan"]
     assert "stand-by" not in nl["plan"]
+
+
+def test_story_says_what_the_rest_is_kept_for():
+    """The plan story (Last decision) tells the same as the summary."""
+    from custom_components.homebatteryassist.engine.explain.plan_story import (
+        plan_story,
+    )
+
+    plan = _plan(drift=0.25)
+    text = plan_story(plan, {}, T0, "nl", 0.9, 0.05, False, None, (), "EUR", FLOOR)
+    assert "ze bewaren hun energie voor " in text
+    assert "Daarvoor is 2,0 kWh nodig van de 4,5 kWh boven het minimum" in text
+    assert "eigen stand-by verbruik van de batterijen (verwacht 1,0 kWh" in text
+    # Without the minimum (older callers): as before.
+    old = plan_story(plan, {}, T0, "nl", 0.9, 0.05, False)
+    assert "Daarvoor is" not in old

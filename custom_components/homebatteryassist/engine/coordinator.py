@@ -1895,6 +1895,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             self.config_entry.data[CONF_MAX_CURRENT],
             [(f.start, f.end, f.name) for f in data.full_charges],
             self.hass.config.currency,
+            self.plan_floor([s.config for s in states], now) if states else None,
         )
         # Log when the gist changes (not for every small change in numbers).
         current = next((s for s in plan.slots if s.start <= now < s.end), None)

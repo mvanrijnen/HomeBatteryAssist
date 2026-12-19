@@ -25,7 +25,7 @@ from typing import Any
 
 from homeassistant.util import dt as dt_util
 
-from ..planning.battery_plan import MODE_NOM, PlanSlot
+from ..planning.battery_plan import MODE_NOM, BatteryPlan, PlanSlot
 from .money import format_money
 
 ACTIVE_W = 100.0  # below this a battery counts as idle
@@ -33,6 +33,10 @@ KINDS = ("discharge", "charge_grid", "charge_pv", "grid_only")
 # A grid charge that ends at most this far (%) over the minimum is the top-up
 # for the batteries' own standby use (to STANDBY_ABOVE over it).
 STANDBY_TOPUP_PCT = 1.5
+# Waiting to supply: the stored energy is explained in parts when the next
+# supply takes at most this share of what is above the minimum (``Kept``).
+KEEP_PART = 0.75
+STANDBY_SHARE = 0.25  # the rest counts as standby buffer when it eats this much
 FIXED_MODES = ("time_slots", "manual")
 
 DAYS = {
@@ -291,6 +295,87 @@ def reason_now(
         return None
     kind = "discharge" if "discharge" in parts else max(parts, key=parts.__getitem__)
     return current_and_next(slots, kind, now, mode, floor_soc, language, currency)[0]
+
+
+def soc_before(
+    plan: BatteryPlan | None, slots: Sequence[PlanSlot], index: int
+) -> float | None:
+    """The state of charge (%) at the start of ``slots[index]`` (slot SoCs
+    are at their end; the first starts at the plan's ``start_soc``)."""
+    if index > 0:
+        return slots[index - 1].soc
+    return plan.start_soc if plan is not None else None
+
+
+def standby_drift(
+    plan: BatteryPlan | None, slots: Sequence[PlanSlot], after: datetime
+) -> tuple[float, float]:
+    """What the batteries lose while idle from ``after`` to the end of the
+    plan (their own standby use, which the plans count): Wh and its value
+    (the plan's value of stored energy, else the slot's price)."""
+    if plan is None or plan.capacity_kwh <= 0:
+        return 0.0, 0.0
+    wh = value = 0.0
+    for index, slot in enumerate(slots):
+        if slot.end <= after or abs(slot.power_w) > ACTIVE_W:
+            continue
+        before = soc_before(plan, slots, index)
+        if before is None or before <= slot.soc:
+            continue
+        lost = (before - slot.soc) / 100 * plan.capacity_kwh * 1000
+        wh += lost
+        value += lost / 1000 * (plan.value_per_kwh or slot.price or 0.0)
+    return wh, value
+
+
+@dataclass(frozen=True, slots=True)
+class Kept:
+    """Waiting to supply with clearly more stored than that supply takes:
+    what is above the minimum now, what the supply takes and what the rest
+    is kept for: ``later`` (another supply at ``when``), ``standby`` (the
+    batteries' own standby use, ``standby_wh`` until the end of the plan) or
+    ``end`` (after the plan)."""
+
+    have_wh: float
+    use_wh: float
+    rest: str
+    when: datetime | None = None
+    standby_wh: float = 0.0
+
+
+def kept_energy(
+    plan: BatteryPlan | None,
+    slots: Sequence[PlanSlot],
+    now: datetime,
+    floor_soc: float,
+    use_wh: float,
+    use_end: datetime,
+) -> Kept | None:
+    """``Kept`` when a supply of ``use_wh`` (ending at ``use_end``) takes at
+    most ``KEEP_PART`` of what is above ``floor_soc`` now; else None."""
+    if plan is None or plan.capacity_kwh <= 0:
+        return None
+    index = next((i for i, s in enumerate(slots) if s.start <= now < s.end), None)
+    soc = soc_before(plan, slots, index) if index is not None else None
+    if soc is None or soc <= floor_soc + 1:
+        return None
+    have = (soc - floor_soc) / 100 * plan.capacity_kwh * 1000
+    if use_wh > KEEP_PART * have:
+        return None
+    later = next(
+        (
+            run[0][0].start
+            for run in _runs(slots, "discharge")
+            if run[0][0].start >= use_end
+        ),
+        None,
+    )
+    if later is not None:
+        return Kept(have, use_wh, "later", when=later)
+    standby, _ = standby_drift(plan, slots, use_end)
+    if standby >= STANDBY_SHARE * (have - use_wh):
+        return Kept(have, use_wh, "standby", standby_wh=standby)
+    return Kept(have, use_wh, "end")
 
 
 def phase_attributes(

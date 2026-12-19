@@ -27,20 +27,18 @@ from homeassistant.util import dt as dt_util
 from ..planning.battery_plan import MODE_NOM, BatteryPlan, PlanSlot
 from .money import format_money
 from .plan_phases import (
-    ACTIVE_W,
     DAYS,
+    Kept,
     Phase,
     current_and_next,
+    kept_energy,
     reason_now,
     slot_parts,
+    standby_drift,
 )
 
 MAX_SPANS = 3  # periods per kind in the plan line
 STATE_MAX = 255  # Home Assistant's limit for a state
-# Waiting to supply: the stored energy is explained in parts when the next
-# supply takes at most this share of what is above the minimum.
-KEEP_PART = 0.75
-STANDBY_SHARE = 0.25  # the rest counts as standby buffer when it eats this much
 MIN_STANDBY_WH = 100.0  # standby use worth naming in the plan line
 
 TEXT = {
@@ -212,38 +210,6 @@ def _span(start: datetime, end: datetime, lang: str, now: datetime) -> str:
     return f"{_at(start, lang, now)}-{dt_util.as_local(end):%H:%M}"
 
 
-def _soc_before(
-    plan: BatteryPlan | None, slots: Sequence[PlanSlot], index: int
-) -> float | None:
-    """The state of charge (%) at the start of ``slots[index]`` (slot SoCs
-    are at their end; the first starts at the plan's ``start_soc``)."""
-    if index > 0:
-        return slots[index - 1].soc
-    return plan.start_soc if plan is not None else None
-
-
-def _standby_drift(
-    plan: BatteryPlan | None, slots: Sequence[PlanSlot], after: datetime
-) -> tuple[float, float]:
-    """What the batteries lose while idle from ``after`` to the end of the
-    plan (their own standby use, which the plans count): Wh and its value
-    (the plan's value of stored energy, else the slot's price)."""
-    if plan is None or plan.capacity_kwh <= 0:
-        return 0.0, 0.0
-    wh = value = 0.0
-    for index, slot in enumerate(slots):
-        if slot.end <= after or abs(slot.power_w) > ACTIVE_W:
-            continue
-        before = _soc_before(plan, slots, index)
-        if before is None or before <= slot.soc:
-            continue
-        lost = (before - slot.soc) / 100 * plan.capacity_kwh * 1000
-        wh += lost
-        per_kwh = plan.value_per_kwh or slot.price or 0.0
-        value += lost / 1000 * per_kwh
-    return wh, value
-
-
 def _keep_part(
     plan: BatteryPlan | None,
     slots: Sequence[PlanSlot],
@@ -255,39 +221,33 @@ def _keep_part(
     currency: str | None,
 ) -> str | None:
     """Waiting to supply later with clearly less than is stored: how much the
-    next supply takes and what the rest is kept for (supplying later, the
-    batteries' own standby use, or after the end of the plan)."""
-    if phase.kind != "grid_only" or mode == MODE_NOM or plan is None:
+    next supply takes and what the rest is kept for (``plan_phases.Kept``)."""
+    if phase.kind != "grid_only" or mode == MODE_NOM:
         return None
-    if plan.capacity_kwh <= 0:
-        return None
-    index = next((i for i, s in enumerate(slots) if s.start <= now < s.end), None)
-    soc = _soc_before(plan, slots, index) if index is not None else None
-    if soc is None or soc <= floor_soc + 1:
-        return None
-    have = (soc - floor_soc) / 100 * plan.capacity_kwh * 1000
     following = current_and_next(
         slots, "discharge", now, mode, floor_soc, lang, currency
     )[1]
     if following is None or following.start < phase.end:
         return None
-    if following.wh > KEEP_PART * have:
+    kept = kept_energy(plan, slots, now, floor_soc, following.wh, following.end)
+    if kept is None:
         return None
-    text = TEXT[lang]
-    later = next(
-        (a for a, _ in _runs(slots, "discharge", now) if a >= following.end), None
-    )
-    end = _at(slots[-1].end, lang, now)
-    if later is not None:
-        rest = text["rest_later"].format(when=_at(later, lang, now))
+    return kept_text(kept, TEXT[lang], lang, _at(slots[-1].end, lang, now), now)
+
+
+def kept_text(
+    kept: Kept, text: Mapping[str, Any], lang: str, end: str, now: datetime
+) -> str:
+    """The sentence for ``Kept`` with the texts ``keep_part`` and
+    ``rest_later`` / ``rest_standby`` / ``rest_end`` of ``text``."""
+    if kept.rest == "later" and kept.when is not None:
+        rest = text["rest_later"].format(when=_at(kept.when, lang, now))
+    elif kept.rest == "standby":
+        rest = text["rest_standby"].format(kwh=_kwh(kept.standby_wh, lang), end=end)
     else:
-        standby, _ = _standby_drift(plan, slots, following.end)
-        if standby >= STANDBY_SHARE * (have - following.wh):
-            rest = text["rest_standby"].format(kwh=_kwh(standby, lang), end=end)
-        else:
-            rest = text["rest_end"].format(end=end)
+        rest = text["rest_end"].format(end=end)
     return text["keep_part"].format(
-        use=_kwh(following.wh, lang), have=_kwh(have, lang), rest=rest
+        use=_kwh(kept.use_wh, lang), have=_kwh(kept.have_wh, lang), rest=rest
     )
 
 
@@ -433,7 +393,7 @@ def _plan_line(
         if saving < 0:
             # Worse than no battery: say so when the batteries' own standby
             # use alone costs that much (no price spread to earn it back).
-            standby, value = _standby_drift(plan, slots, now)
+            standby, value = standby_drift(plan, slots, now)
             if standby >= MIN_STANDBY_WH and value >= abs(saving):
                 line += ", " + text["costs_standby"].format(
                     kwh=_kwh(standby, lang),

@@ -19,6 +19,8 @@ from homeassistant.util import dt as dt_util
 
 from ..planning.battery_plan import BatteryPlan, PlanSlot
 from .money import format_money
+from .plan_phases import kept_energy
+from .plan_summary import kept_text
 
 ACTIVE_W = 100.0  # below this a battery counts as idle
 SMALL_GAIN = 0.05  # below this a charge "brings next to nothing"
@@ -59,6 +61,10 @@ TEXT = {
         "later_discharge": "{n} keer leveren",
         "later_main": "; het meeste leveren {span} ({energy})",
         "phase_limited": "Daarbij laden we soms langzamer dan kan, zodat de hoofdzekering ({amps} A per fase) niet overbelast raakt.",
+        "keep_part": "Daarvoor is {use} nodig van de {have} boven het minimum; de rest blijft als buffer voor {rest}.",
+        "rest_later": "later leveren ({when})",
+        "rest_standby": "het eigen stand-by verbruik van de batterijen (verwacht {kwh} tot {end})",
+        "rest_end": "na {end}",
         "vs_none_saves": "Tot {end} scheelt dit plan naar verwachting {diff} ten opzichte van geen batterij.",
         "vs_none_costs": "Tot {end} kost dit plan naar verwachting {diff} meer dan geen batterij.",
         "vs_none_same": "Tot {end} scheelt dit plan naar verwachting niets ten opzichte van geen batterij.",
@@ -111,6 +117,10 @@ TEXT = {
         "later_discharge": "{n} more discharges",
         "later_main": "; the largest discharge {span} ({energy})",
         "phase_limited": "At times we charge slower than possible, so the main fuse ({amps} A per phase) is not overloaded.",
+        "keep_part": "{use} of the {have} above the minimum is needed for that; the rest stays as a buffer for {rest}.",
+        "rest_later": "supplying later ({when})",
+        "rest_standby": "the batteries' own standby use (expected {kwh} until {end})",
+        "rest_end": "after {end}",
         "vs_none_saves": "Until {end} this plan is expected to save {diff} compared with no battery.",
         "vs_none_costs": "Until {end} this plan is expected to cost {diff} more than no battery.",
         "vs_none_same": "Until {end} this plan is expected to save nothing compared with no battery.",
@@ -297,8 +307,12 @@ def plan_story(
     max_current: int | None = None,
     full_charges: Sequence[tuple[datetime, datetime, str]] = (),
     currency: str | None = None,
+    floor_soc: float | None = None,
 ) -> str:
-    """A few plain sentences about what the plan does and why."""
+    """A few plain sentences about what the plan does and why. With
+    ``floor_soc`` (the minimum the plan holds now, %) waiting to supply with
+    clearly more stored than that supply takes also says what the rest is
+    kept for."""
     lang = _lang(language)
 
     def _money(value: float, _lang: str) -> str:
@@ -409,6 +423,15 @@ def plan_story(
                     use=use,
                     use_price=per_kwh(saving.price),
                 )
+            )
+        kept = (
+            kept_energy(plan, slots, now, floor_soc, saving.energy_wh, saving.end)
+            if floor_soc is not None
+            else None
+        )
+        if kept is not None:
+            sentences.append(
+                kept_text(kept, t, lang, _at(slots[-1].end, lang, now), now)
             )
     elif (
         priced_idle
