@@ -163,10 +163,14 @@ async def test_history_websocket(
     entry = await _setup(hass)
     history = entry.runtime_data.history
     now = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
-    # Two hours ago, unless that is 12:00 local (the hour checked below).
+    # Two hours ago, unless that is an hour of the day profile checked below
+    # (12:00 local, or Saturday 03:00).
     back = timedelta(hours=2)
-    if dt_util.as_local(now - back).hour == 12:
-        back = timedelta(hours=3)
+    while dt_util.as_local(now - back).hour == 12 or (
+        dt_util.as_local(now - back).weekday(),
+        dt_util.as_local(now - back).hour,
+    ) == (5, 3):
+        back += timedelta(hours=1)
     history.records = [
         # two 15-min records in one hour -> hourly average 300 W
         {
