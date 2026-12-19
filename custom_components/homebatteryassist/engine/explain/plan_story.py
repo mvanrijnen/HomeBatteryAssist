@@ -61,7 +61,9 @@ TEXT = {
         "later_discharge": "{n} keer leveren",
         "later_main": "; het meeste leveren {span} ({energy})",
         "phase_limited": "Daarbij laden we soms langzamer dan kan, zodat de hoofdzekering ({amps} A per fase) niet overbelast raakt.",
-        "keep_part": "Daarvoor is {use} nodig van de {have} boven het minimum; de rest blijft als buffer voor {rest}.",
+        "keep_part": "Het leveren {day} vraagt {use} van de {have} boven het minimum; de rest blijft als buffer voor {rest}.",
+        "keep_today": "vandaag",
+        "on_day": "op {day}",
         "rest_later": "later leveren ({when})",
         "rest_standby": "het eigen stand-by verbruik van de batterijen (verwacht {kwh} tot {end})",
         "rest_end": "na {end}",
@@ -117,7 +119,9 @@ TEXT = {
         "later_discharge": "{n} more discharges",
         "later_main": "; the largest discharge {span} ({energy})",
         "phase_limited": "At times we charge slower than possible, so the main fuse ({amps} A per phase) is not overloaded.",
-        "keep_part": "{use} of the {have} above the minimum is needed for that; the rest stays as a buffer for {rest}.",
+        "keep_part": "Supplying {day} takes {use} of the {have} above the minimum; the rest stays as a buffer for {rest}.",
+        "keep_today": "today",
+        "on_day": "on {day}",
         "rest_later": "supplying later ({when})",
         "rest_standby": "the batteries' own standby use (expected {kwh} until {end})",
         "rest_end": "after {end}",
@@ -425,7 +429,7 @@ def plan_story(
                 )
             )
         kept = (
-            kept_energy(plan, slots, now, floor_soc, saving.energy_wh, saving.end)
+            kept_energy(plan, slots, now, floor_soc, saving.start)
             if floor_soc is not None
             else None
         )

@@ -84,7 +84,9 @@ TEXT = {
         },
         "more": "(+{n})",
         "nothing": "Geen laden of leveren gepland",
-        "keep_part": "Daarvoor is {use} nodig van de {have} boven het minimum; de rest blijft als buffer voor {rest}.",
+        "keep_part": "Het leveren {day} vraagt {use} van de {have} boven het minimum; de rest blijft als buffer voor {rest}.",
+        "keep_today": "vandaag",
+        "on_day": "op {day}",
         "rest_later": "later leveren ({when})",
         "rest_standby": "het eigen stand-by verbruik van de batterijen (verwacht {kwh} tot {end})",
         "rest_end": "na {end}",
@@ -137,7 +139,9 @@ TEXT = {
         },
         "more": "(+{n})",
         "nothing": "No charging or supplying planned",
-        "keep_part": "{use} of the {have} above the minimum is needed for that; the rest stays as a buffer for {rest}.",
+        "keep_part": "Supplying {day} takes {use} of the {have} above the minimum; the rest stays as a buffer for {rest}.",
+        "keep_today": "today",
+        "on_day": "on {day}",
         "rest_later": "supplying later ({when})",
         "rest_standby": "the batteries' own standby use (expected {kwh} until {end})",
         "rest_end": "after {end}",
@@ -229,7 +233,7 @@ def _keep_part(
     )[1]
     if following is None or following.start < phase.end:
         return None
-    kept = kept_energy(plan, slots, now, floor_soc, following.wh, following.end)
+    kept = kept_energy(plan, slots, now, floor_soc, following.start)
     if kept is None:
         return None
     return kept_text(kept, TEXT[lang], lang, _at(slots[-1].end, lang, now), now)
@@ -246,8 +250,14 @@ def kept_text(
         rest = text["rest_standby"].format(kwh=_kwh(kept.standby_wh, lang), end=end)
     else:
         rest = text["rest_end"].format(end=end)
+    day = kept.day or now
+    when = (
+        text["keep_today"]
+        if dt_util.as_local(day).date() == dt_util.as_local(now).date()
+        else text["on_day"].format(day=DAYS[lang][dt_util.as_local(day).weekday()])
+    )
     return text["keep_part"].format(
-        use=_kwh(kept.use_wh, lang), have=_kwh(kept.have_wh, lang), rest=rest
+        day=when, use=_kwh(kept.use_wh, lang), have=_kwh(kept.have_wh, lang), rest=rest
     )
 
 

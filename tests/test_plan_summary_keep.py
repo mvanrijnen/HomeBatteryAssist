@@ -75,13 +75,16 @@ def test_rest_kept_for_the_standby_use():
     plan = _plan(drift=0.25)  # 80 idle slots after: 20 % = 1 kWh
     nl = _summary(plan)
     assert nl["now"].startswith("Wachten tot ")
-    assert "Daarvoor is 2,0 kWh nodig van de 4,5 kWh boven het minimum" in nl["now"]
+    assert (
+        "Het leveren vandaag vraagt 2,0 kWh van de 4,5 kWh boven het minimum"
+        in nl["now"]
+    )
     assert "eigen stand-by verbruik van de batterijen (verwacht 1,0 kWh" in nl["now"]
     # Worse than no battery, explained by the standby use (24 % = 1.2 kWh).
     assert "duurder dan geen batterij, door het eigen stand-by verbruik" in nl["plan"]
     assert "(1,2 kWh, ongeveer € 0,36)" in nl["plan"]
     en = _summary(plan, "en")
-    assert "2.0 kWh of the 4.5 kWh above the minimum is needed for that" in en["now"]
+    assert "Supplying today takes 2.0 kWh of the 4.5 kWh above the minimum" in en["now"]
     assert "the batteries' own standby use (expected 1.0 kWh" in en["now"]
 
 
@@ -101,7 +104,7 @@ def test_no_part_when_the_next_supply_takes_most():
     plan = _plan(drift=0.25)
     # Only 2.2 kWh above the minimum: the 2 kWh supply takes almost all.
     nl = plan_summary(plan, plan.slots, T0, plan.strategy, 56.0, "nl", "EUR")
-    assert "Daarvoor is" not in nl["now"]
+    assert "boven het minimum" not in nl["now"]
 
 
 def test_standby_not_named_when_it_does_not_explain_the_loss():
@@ -119,8 +122,46 @@ def test_story_says_what_the_rest_is_kept_for():
     plan = _plan(drift=0.25)
     text = plan_story(plan, {}, T0, "nl", 0.9, 0.05, False, None, (), "EUR", FLOOR)
     assert "ze bewaren hun energie voor " in text
-    assert "Daarvoor is 2,0 kWh nodig van de 4,5 kWh boven het minimum" in text
+    assert "Het leveren vandaag vraagt 2,0 kWh van de 4,5 kWh boven het minimum" in text
     assert "eigen stand-by verbruik van de batterijen (verwacht 1,0 kWh" in text
     # Without the minimum (older callers): as before.
     old = plan_story(plan, {}, T0, "nl", 0.9, 0.05, False)
-    assert "Daarvoor is" not in old
+    assert "boven het minimum" not in old
+
+
+def test_supplies_of_one_day_counted_together():
+    """A plan that supplies in short blocks: all of that day count, and only
+    a supply on another day is 'later'."""
+    slots = []
+    soc = 100.0
+    start = T0
+
+    def add(power_w, grid_w, price, count, drop):
+        nonlocal soc, start
+        for _ in range(count):
+            soc -= drop
+            slots.append(PlanSlot(start, start + Q, power_w, soc, grid_w, price))
+            start += Q
+
+    add(0.0, 500.0, 0.30, 8, 0.0)  # 17:00-19:00 wait
+    add(-1000.0, 0.0, 0.40, 1, 5.0)  # 19:00 0.25 kWh
+    add(0.0, 500.0, 0.30, 4, 0.0)
+    add(-1000.0, 0.0, 0.41, 3, 5.0)  # 20:15 0.75 kWh
+    add(0.0, 500.0, 0.30, 4, 0.0)
+    add(-1000.0, 0.0, 0.40, 4, 5.0)  # 22:00 1 kWh
+    add(0.0, 500.0, 0.30, 20, 0.0)  # past midnight
+    add(-1000.0, 0.0, 0.42, 2, 5.0)  # Thu 04:00
+    add(0.0, 500.0, 0.30, 20, 0.0)
+    plan = BatteryPlan(
+        MODE_ARBITRAGE,
+        MODE_ARBITRAGE,
+        slots,
+        10.0,
+        10.2,
+        capacity_kwh=5.0,
+        value_per_kwh=0.30,
+        start_soc=100.0,
+    )
+    nl = _summary(plan)
+    assert "Het leveren vandaag vraagt 2,0 kWh van de 4,5 kWh" in nl["now"]
+    assert "later leveren (do 04:00)" in nl["now"]

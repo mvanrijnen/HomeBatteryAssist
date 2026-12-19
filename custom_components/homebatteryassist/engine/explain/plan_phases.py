@@ -337,10 +337,28 @@ class Kept:
     ``end`` (after the plan)."""
 
     have_wh: float
-    use_wh: float
+    use_wh: float  # all supplies of that day (from its first one)
     rest: str
     when: datetime | None = None
     standby_wh: float = 0.0
+    day: datetime | None = None  # the first supply of that day
+
+
+def day_supply(slots: Sequence[PlanSlot], first: datetime) -> tuple[float, datetime]:
+    """The energy (Wh) of all planned supplies on the local day of ``first``
+    from ``first`` on (a plan often supplies in several short blocks), and
+    the end of the last one."""
+    day = dt_util.as_local(first).date()
+    wh = 0.0
+    end = first
+    for slot in slots:
+        if slot.start < first or dt_util.as_local(slot.start).date() != day:
+            continue
+        watts = slot_parts(slot).get("discharge")
+        if watts is not None:
+            wh += watts * slot.duration_h
+            end = slot.end
+    return wh, end
 
 
 def kept_energy(
@@ -348,11 +366,11 @@ def kept_energy(
     slots: Sequence[PlanSlot],
     now: datetime,
     floor_soc: float,
-    use_wh: float,
-    use_end: datetime,
+    first: datetime,
 ) -> Kept | None:
-    """``Kept`` when a supply of ``use_wh`` (ending at ``use_end``) takes at
-    most ``KEEP_PART`` of what is above ``floor_soc`` now; else None."""
+    """``Kept`` when the supplies of the day of the next one (from ``first``)
+    take at most ``KEEP_PART`` of what is above ``floor_soc`` now; else
+    None."""
     if plan is None or plan.capacity_kwh <= 0:
         return None
     index = next((i for i, s in enumerate(slots) if s.start <= now < s.end), None)
@@ -360,7 +378,8 @@ def kept_energy(
     if soc is None or soc <= floor_soc + 1:
         return None
     have = (soc - floor_soc) / 100 * plan.capacity_kwh * 1000
-    if use_wh > KEEP_PART * have:
+    use_wh, use_end = day_supply(slots, first)
+    if use_wh <= 0 or use_wh > KEEP_PART * have:
         return None
     later = next(
         (
@@ -371,11 +390,11 @@ def kept_energy(
         None,
     )
     if later is not None:
-        return Kept(have, use_wh, "later", when=later)
+        return Kept(have, use_wh, "later", when=later, day=first)
     standby, _ = standby_drift(plan, slots, use_end)
     if standby >= STANDBY_SHARE * (have - use_wh):
-        return Kept(have, use_wh, "standby", standby_wh=standby)
-    return Kept(have, use_wh, "end")
+        return Kept(have, use_wh, "standby", standby_wh=standby, day=first)
+    return Kept(have, use_wh, "end", day=first)
 
 
 def phase_attributes(
