@@ -6,15 +6,18 @@ down now and then: from one step down to the next while it stays idle all
 the time, the energy of that step over the time between them is its
 standby use (W). The first step after it was active counts only as the
 start: the state of charge settles for a while after charging or
-discharging. The median of the last ``SAMPLES`` estimates is used, once
-there are ``MIN_SAMPLES``.
+discharging. Once there are ``MIN_SAMPLES``, the last ``SAMPLES`` are
+pooled: their energy together over their time together. Not their median:
+the use comes in modes (live 2026-12-15: about 7 W most of the time, 27 W
+for an evening while the battery kept itself at 17 degrees), and the
+median of such a mix lands between them (17 W, where 9 W was the average
+over time that a plan needs).
 
 Pure: the state is a dict kept in the battery's counters (persisted).
 """
 
 from __future__ import annotations
 
-import statistics
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -79,14 +82,22 @@ def learn(
                 for s in state.get("samples", [])
                 if (t := dt_util.parse_datetime(s[0])) is not None and when - t < KEEP
             ]
-            samples.append([when.isoformat(), round(watts, 2)])
+            wh = drop / 100 * capacity_kwh * 1000
+            samples.append([when.isoformat(), round(watts, 2), round(wh, 1)])
             state["samples"] = samples[-SAMPLES:]
     state["anchor"] = [when.isoformat(), soc]
 
 
 def standby_w(state: dict[str, Any] | None) -> float | None:
-    """The learned standby use (W), None until there are enough samples."""
-    samples = [s[1] for s in (state or {}).get("samples", [])]
+    """The learned standby use (W), None until there are enough samples:
+    the energy of the samples over their time (each one step when stored
+    before the energy was kept: equal weights)."""
+    samples = [
+        (s[1], s[2] if len(s) > 2 else 1.0)
+        for s in (state or {}).get("samples", [])
+        if s[1] > 0
+    ]
     if len(samples) < MIN_SAMPLES:
         return None
-    return round(statistics.median(samples), 1)
+    hours = sum(wh / watts for watts, wh in samples)
+    return round(sum(wh for _, wh in samples) / hours, 1)

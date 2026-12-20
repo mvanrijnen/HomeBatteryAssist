@@ -73,6 +73,19 @@ def test_learns_from_steps_while_idle() -> None:
     assert len(state["samples"]) == 2  # more than MAX_W: not standby use
 
 
+def test_modes_are_pooled_over_time() -> None:
+    """The use comes in modes (live 2026-12-15: a battery keeping itself
+    warm for an evening): the energy over the time of all samples, not the
+    median, which landed between the modes (17 W for an average of 9 W).
+    Samples stored before their energy was kept count as one step each."""
+    live = [6.86, 6.83, 27.24, 27.2, 27.0, 27.0, 27.75, 3.11, 7.03, 7.03]
+    state = {"samples": [[T0.isoformat(), w] for w in live]}
+    assert standby.standby_w(state) == 9.2
+    # With the energy kept: two steps over 16 h and one over 1 h.
+    state = {"samples": [[T0.isoformat(), 6.4, 102.4], [T0.isoformat(), 51.2, 51.2]]}
+    assert standby.standby_w(state) == round(153.6 / 17, 1)
+
+
 def test_active_battery_teaches_nothing() -> None:
     state: dict = {}
     standby.learn(state, T0, 50.0, -800.0, CAPACITY)
