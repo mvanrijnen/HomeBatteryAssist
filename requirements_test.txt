@@ -1,2 +1,4 @@
 pytest-homeassistant-custom-component
+# habluetooth 10 dropped util.recover_adapter, which the HA test harness patches (CI 2026-12-20)
+habluetooth<10
 ruff
