@@ -80,6 +80,11 @@ const TEXT = {
     emptyExpected: "Empty at (plan)",
     fullNom: "Full at (zero on the meter)",
     emptyNom: "Empty at (zero on the meter)",
+    lastFull: "Last 100%",
+    lastFullNever: "not seen yet",
+    lastFullInfo: "When the battery was last charged to 100%. A regular full charge keeps the state of charge reading right and lets the cells balance.",
+    lastFullOverdue: "longer ago than the full charge interval",
+    daysAgo: (n) => (n === 0 ? "today" : n === 1 ? "1 day ago" : `${n} days ago`),
     reachInfo: "Now: at the current power. Plan: following the selected plan with the consumption and solar forecast. Zero on the meter: if the battery just covers the house's forecast consumption.",
     phases: "Grid connection",
     phase: "Phase",
@@ -474,6 +479,11 @@ const TEXT = {
     emptyExpected: "Leeg om (plan)",
     fullNom: "Vol om (nul op de meter)",
     emptyNom: "Leeg om (nul op de meter)",
+    lastFull: "Laatst 100%",
+    lastFullNever: "nog niet gezien",
+    lastFullInfo: "Wanneer de batterij voor het laatst tot 100% is geladen. Regelmatig volladen houdt de vulling juist en laat de cellen balanceren.",
+    lastFullOverdue: "langer geleden dan de interval voor volladen",
+    daysAgo: (n) => (n === 0 ? "vandaag" : n === 1 ? "1 dag geleden" : `${n} dagen geleden`),
     reachInfo: "Nu: bij het huidige vermogen. Plan: volgens het gekozen plan met de verbruiks- en zonnevoorspelling. Nul op de meter: als de batterij alleen het voorspelde verbruik van het huis dekt.",
     phases: "Netaansluiting",
     phase: "Fase",
@@ -894,6 +904,7 @@ const STYLE = `
   .bar .fill.export { background: var(--success-color, #43a047); }
   .bar .mark.zero { left: calc(50% - 1px); opacity: .7; }
   .bar .fill.warn { background: var(--warning-color, #f4b400); }
+  .battery .row b.late { color: var(--warning-color, #f4b400); }
   .bar .fill.alert { background: var(--error-color, #db4437); }
   .bar .mark { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--primary-text-color); opacity: .5; }
   .bar .text { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -1338,6 +1349,22 @@ class HomeBatteryAssistPanel extends HTMLElement {
       ]);
     }
     return ticks;
+  }
+
+  // When the battery was last full (100 %), with the days since; marked when
+  // that is longer ago than its full charge interval.
+  _lastFull(b, t) {
+    if (!("last_full" in b)) return "";
+    if (!b.last_full) return `<div class="row" title="${esc(t.lastFullInfo)}"><span>${esc(t.lastFull)}</span><b>${esc(t.lastFullNever)}</b></div>`;
+    const when = new Date(b.last_full);
+    const lang = this._hass.locale?.language || this._hass.language;
+    const date = when.toLocaleString(lang, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: this._tz });
+    const z = this._zone(when.getTime());
+    const n = this._zone(Date.now());
+    const days = Math.round((Date.UTC(n.y, n.mo - 1, n.d) - Date.UTC(z.y, z.mo - 1, z.d)) / 86400000);
+    const late = b.full_interval_days > 0 && Date.now() - when.getTime() > b.full_interval_days * 86400000;
+    const title = late ? `${t.lastFullInfo} (${t.lastFullOverdue})` : t.lastFullInfo;
+    return `<div class="row" title="${esc(title)}"><span>${esc(t.lastFull)}</span><b${late ? ' class="late"' : ""}>${esc(date)} · ${esc(t.daysAgo(days))}</b></div>`;
   }
 
   _time(iso) {
@@ -1791,6 +1818,7 @@ class HomeBatteryAssistPanel extends HTMLElement {
       ${b.expected_empty ? `<div class="row" title="${esc(t.reachInfo)}"><span>${esc(t.emptyExpected)}</span><b>${this._time(b.expected_empty)}</b></div>` : ""}
       ${b.nom_full && b.nom_full !== b.expected_full ? `<div class="row" title="${esc(t.reachInfo)}"><span>${esc(t.fullNom)}</span><b>${this._time(b.nom_full)}</b></div>` : ""}
       ${b.nom_empty && b.nom_empty !== b.expected_empty ? `<div class="row" title="${esc(t.reachInfo)}"><span>${esc(t.emptyNom)}</span><b>${this._time(b.nom_empty)}</b></div>` : ""}
+      ${this._lastFull(b, t)}
       ${this._command(b, t)}
       ${this._twinRows(s, b, t)}
       ${Object.keys(t.detail)

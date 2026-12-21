@@ -136,6 +136,8 @@ async def test_status_websocket(
     assert battery["name"] == "Venus"
     assert battery["capacity_kwh"] == 5.12
     assert "battery_soc" in battery["entities"]
+    assert battery["last_full"] is None  # not seen full yet
+    assert battery["full_interval_days"] >= 0
     assert result["window"]["limited_by"] == "setting"
     assert result["prices"] is None  # no price forecast configured
     assert result["reach"]["has_price"] is False

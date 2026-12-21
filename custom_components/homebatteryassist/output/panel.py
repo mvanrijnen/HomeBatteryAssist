@@ -521,6 +521,12 @@ def status(hass: HomeAssistant, entry: HomeBatteryAssistConfigEntry) -> dict[str
                 "max_charge_w": config.max_charge_w,
                 "max_discharge_w": config.max_discharge_w,
                 "phase": config.phase,
+                # When it was last full (100 %; for the battery's health)
+                # and how often a periodic full charge is wanted (0 = off).
+                "last_full": data.batteries.stats.get(config.id, {}).get(
+                    "last_full_charge"
+                ),
+                "full_interval_days": config.full_charge_interval_days,
                 # Extra details: the battery's driver (temperature, cells,
                 # ...) and HomeBatteryAssist's own counters.
                 "details": _battery_details(hass, data.batteries, config),
