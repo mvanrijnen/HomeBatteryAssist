@@ -349,9 +349,11 @@ class IndevoltHttpDriver(HttpBatteryDriver):
         )
 
     @staticmethod
-    def command(power_w: float, state: dict[str, Any]) -> tuple[int, int, int]:
+    def realtime_command(power_w: float, state: dict[str, Any]) -> tuple[int, int, int]:
         """The realtime tuple for a setpoint (+ charge / - discharge), from
-        the control points (SoC, reserve, limits); rolling target ±5 %."""
+        the control points (SoC, reserve, limits); rolling target ±5 %.
+        Not ``command()``: that is the inherited reading-based method of
+        ``DirectBatteryDriver``."""
         watts = round(abs(power_w))
         if watts == 0:
             return STOP
@@ -424,7 +426,7 @@ class IndevoltHttpDriver(HttpBatteryDriver):
         if not self._acquired:
             await self._stop_and_wait()
             self._acquired = True
-        command = self.command(power_w, state)
+        command = self.realtime_command(power_w, state)
         if command != self._last_command:
             await self._set_realtime(command)
 

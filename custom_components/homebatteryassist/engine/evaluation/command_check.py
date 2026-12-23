@@ -30,6 +30,7 @@ battery's problem sensor on, and ``_ended`` once it follows again.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -44,6 +45,8 @@ from ..devices.batteries import telemetry as battery_telemetry
 from ..explain import DecisionLog
 from ..measure.battery_monitor import BatteryConfig, BatteryInput
 from ..units import state_to_celsius
+
+_LOGGER = logging.getLogger(__name__)
 
 FOLLOW_SHARE = 0.5
 START_AFTER = timedelta(minutes=2)
@@ -362,6 +365,26 @@ class CommandMonitor:
         except Exception:  # a reader must not stop the check
             return None
 
+    def _read_safely(self, config: BatteryConfig) -> tuple[BatteryCommand | None, bool]:
+        """The command of one battery now and whether it cannot be read: a
+        reader that raises counts as unreadable, never as no command."""
+        try:
+            command = self._read(self.hass, config)
+        except Exception:  # one battery's error must not stop the others
+            _LOGGER.exception(
+                "Command check: reading the command of %s failed", config.name
+            )
+            return None, True
+        if command is not None:
+            return command, False
+        try:
+            return None, not self._readable(self.hass, config)
+        except Exception:  # one battery's error must not stop the others
+            _LOGGER.exception(
+                "Command check: reading the state of %s failed", config.name
+            )
+            return None, True
+
     @callback
     def async_check(self, now: datetime) -> None:
         """Look at every real battery once."""
@@ -369,25 +392,34 @@ class CommandMonitor:
             check = self.checks.get(config.id)
             if check is None:
                 continue
-            state = self._batteries.states[config.id]
-            command = self._read(self.hass, config)
-            celsius = self._temperature(config)
-            result = check.update(
-                now,
-                command,
-                state.soc,
-                state.power_w,
-                config,
-                celsius,
-                command is None and not self._readable(self.hass, config),
-            )
-            if self._observer is not None:
-                self._observer.observe(
-                    now, config, command, state.soc, state.power_w, celsius
-                )
-            if result is not None:
-                key, params = result
-                params["name"] = config.name
-                self._decisions.async_log("battery", key, **params)
+            try:
+                self._check_battery(now, config, check)
+            except Exception:  # one battery's error must not stop the others
+                _LOGGER.exception("Command check of %s failed", config.name)
         for listener in list(self._listeners):
             listener()
+
+    def _check_battery(
+        self, now: datetime, config: BatteryConfig, check: CommandCheck
+    ) -> None:
+        """One look at one battery; returns the message to log, if any."""
+        state = self._batteries.states[config.id]
+        command, command_unknown = self._read_safely(config)
+        celsius = self._temperature(config)
+        result = check.update(
+            now,
+            command,
+            state.soc,
+            state.power_w,
+            config,
+            celsius,
+            command_unknown,
+        )
+        if self._observer is not None:
+            self._observer.observe(
+                now, config, command, state.soc, state.power_w, celsius
+            )
+        if result is not None:
+            key, params = result
+            params["name"] = config.name
+            self._decisions.async_log("battery", key, **params)
