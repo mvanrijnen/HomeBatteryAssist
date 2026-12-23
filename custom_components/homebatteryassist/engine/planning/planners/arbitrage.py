@@ -132,7 +132,6 @@ def _optimise(
         for s in slots
     ]
     step = span / SOC_STEPS
-    levels = SOC_STEPS + 1
     count = len(slots)
     # The batteries' own standby use: the levels count the stored energy
     # plus what standby took until then (``drift``), so a charge choice is
@@ -144,6 +143,11 @@ def _optimise(
     for s in slots:
         lost += battery.standby_wh(s.hours)
         drift.append(lost)
+    # What standby took also made room: the highest level per slot (full) goes
+    # up with it. Whole levels, never more than fits.
+    gone = [0.0, *drift[:-1]]
+    caps = [SOC_STEPS + (int(d / step + 1e-9) if step > 0 else 0) for d in gone]
+    levels = (caps[-1] if caps else SOC_STEPS) + 1
     slack = STANDBY_SLACK * battery.capacity_wh / 100
     short = [
         min(math.ceil((d - slack) / step - 1e-9), levels - 1)
@@ -185,27 +189,39 @@ def _optimise(
     # worth its export price, not the import price. (So in summer the battery
     # is used in the evening and night instead of the grid.)
     keep, overflow = outlook_split(data, span, eff, later)
-    terminal = [-stored_value(i * step, keep, later, overflow) for i in range(levels)]
+
+    def left_value(wh: float) -> float:
+        """The value of what is left (under the minimum: what is missing)."""
+        if wh < 0:
+            return wh / 1000 * later
+        return stored_value(wh, keep, later, overflow)
+
+    used = drift[-1] if drift else 0.0
+    terminal = [-left_value(i * step - used) for i in range(levels)]
 
     # Charge hysteresis (as zero on the meter and the virtual batteries): once
     # the battery was full, it does not charge again until it has dropped
     # below the band under its maximum. The state per level: 1 = free to
     # charge, 0 = held (it was full and is still in the band).
     band = rules.charge_hysteresis * battery.capacity_wh / 100
-    top = (
-        levels
-        if band <= 0
-        else max(int((battery.ceiling_wh - band - battery.floor_wh) / step), 0)
-    )
+
+    def free_to(taken: float) -> int:
+        """The highest level below the band, after ``taken`` standby use."""
+        if band <= 0:
+            return levels
+        return max(int((span - band + taken) / step), 0)
+
+    tops = [free_to(d) for d in gone]  # before each slot
+    tops_after = [free_to(d) for d in drift]
     flags = (0, 1) if band > 0 else (0,)
 
-    def after(flag: int, level: float) -> int:
-        """The state after reaching ``level`` from state ``flag``."""
+    def after(flag: int, level: float, t: int) -> int:
+        """The state after reaching ``level`` in slot ``t`` from ``flag``."""
         if band <= 0:
             return 0
-        if level >= levels - 1 - 1e-9:
+        if level >= caps[t] - 1e-9:
             return 0  # full: held until it drops below the band
-        if level <= top:
+        if level <= tops_after[t]:
             return 1  # below the band: free again
         return flag
 
@@ -243,7 +259,9 @@ def _optimise(
         export = slot.export_price if slot.export_price is not None else price
         up = int(slot.max_charge_w * hours * eff / step)
         down = int(slot.max_discharge_w * hours / eff / step)
-        current = [[0.0] * levels for _ in flags]
+        # Levels above what fits (never reached) stay infinite.
+        current = [[math.inf] * levels for _ in flags]
+        cap, top = caps[t], tops[t]
         reserve = night[t]
         normal = max(reserve, peak_level)  # discharging below: restricted
         lowest = short[t]
@@ -262,11 +280,11 @@ def _optimise(
         for flag in flags:
             choice = best_next[t][flag]
             kind = kinds[t][flag]
-            for i in range(levels):
+            for i in range(cap + 1):
                 best = math.inf
                 best_j: float = i
                 best_kind = ""
-                for j in range(max(0, i - down), min(levels - 1, i + up) + 1):
+                for j in range(max(0, i - down), min(cap, i + up) + 1):
                     if j > i and i > top and not flag and forced_w <= 0:
                         continue  # no top-up charge inside the hysteresis band
                     delta = (j - i) * step  # Wh stored
@@ -274,7 +292,7 @@ def _optimise(
                     if (
                         forced_w > 0
                         and power < forced_w - 1e-6
-                        and j < min(levels - 1, i + up)
+                        and j < min(cap, i + up)
                     ):
                         continue  # less than the full charge
                     # Own use: never discharge more than the house needs (no export).
@@ -314,7 +332,7 @@ def _optimise(
                             if data.peak_w > 0
                             else 0.0
                         )
-                        + future[after(flag, j)][j]
+                        + future[after(flag, j, t)][j]
                         + stick(power)
                     )
                     if slot.reserve_due and j < reserve:
@@ -354,11 +372,9 @@ def _optimise(
                             if data.peak_w > 0
                             else 0.0
                         )
-                        + (1 - frac) * future[after(flag, low)][low]
+                        + (1 - frac) * future[after(flag, low, t)][low]
                         + frac
-                        * future[after(flag, min(low + 1, levels - 1))][
-                            min(low + 1, levels - 1)
-                        ]
+                        * future[after(flag, min(low + 1, cap), t)][min(low + 1, cap)]
                     )
                     if slot.reserve_due and target < reserve:
                         cost += (reserve - target) * step / 1000 * RESERVE_PENALTY
@@ -374,7 +390,7 @@ def _optimise(
                 if (
                     part > 0
                     and part != int(part)
-                    and target <= levels - 1
+                    and target <= cap
                     and surplus >= forced_w - 1e-6
                     and not (i > top and not flag)
                 ):
@@ -384,11 +400,9 @@ def _optimise(
                         stick(surplus)
                         + grid_cost(net + surplus, hours, price, export)
                         + surplus * hours / 1000 * data.cycle_cost
-                        + (1 - frac) * future[after(flag, low)][low]
+                        + (1 - frac) * future[after(flag, low, t)][low]
                         + frac
-                        * future[after(flag, min(low + 1, levels - 1))][
-                            min(low + 1, levels - 1)
-                        ]
+                        * future[after(flag, min(low + 1, cap), t)][min(low + 1, cap)]
                     )
                     if slot.reserve_due and target < reserve:
                         cost += (reserve - target) * step / 1000 * RESERVE_PENALTY
@@ -405,7 +419,7 @@ def _optimise(
                 if (
                     part > 0
                     and part != int(part)
-                    and target <= levels - 1
+                    and target <= cap
                     and not (i > top and not flag)
                     and not (
                         grid_part
@@ -429,11 +443,9 @@ def _optimise(
                             if data.peak_w > 0
                             else 0.0
                         )
-                        + (1 - frac) * future[after(flag, low)][low]
+                        + (1 - frac) * future[after(flag, low, t)][low]
                         + frac
-                        * future[after(flag, min(low + 1, levels - 1))][
-                            min(low + 1, levels - 1)
-                        ]
+                        * future[after(flag, min(low + 1, cap), t)][min(low + 1, cap)]
                     )
                     if slot.reserve_due and target < reserve:
                         cost += (reserve - target) * step / 1000 * RESERVE_PENALTY
@@ -459,7 +471,7 @@ def _optimise(
         # The level counts the standby use so far (see ``drift``).
         taken = drift[t - 1] if t > 0 else 0.0
         before = stored + taken
-        i = min(max(round((before - battery.floor_wh) / step), 0), levels - 1)
+        i = min(max(round((before - battery.floor_wh) / step), 0), caps[t])
         j = best_next[t][flag][i]
         kind = kinds[t][flag][i]
         if kind == "max":
@@ -475,6 +487,8 @@ def _optimise(
             power = -min(max(slot.net_w, 0.0), discharge_room(data, slot, stored))
         else:
             target = battery.floor_wh + int(j) * step
+            if j > i and j == caps[t]:
+                target = battery.ceiling_wh + taken  # full, also between levels
             delta = target - before if j != i else 0.0
             power = (
                 delta / (slot.hours * eff) if delta >= 0 else delta * eff / slot.hours
@@ -484,11 +498,13 @@ def _optimise(
             power = max(power, -max(slot.net_w, 0.0))  # own use: no export
         stored += power * slot.hours * eff if power >= 0 else power * slot.hours / eff
         stored = max(stored - battery.standby_wh(slot.hours), 0.0)
-        flag = after(flag, (stored + drift[t] - battery.floor_wh) / step)
+        flag = after(flag, (stored + drift[t] - battery.floor_wh) / step, t)
         powers.append(power)
+        # Only the levels that fit after this slot.
+        fits = caps[min(t + 1, count - 1)] + 1
         powers.thresholds.append(
             _thresholds(
-                rest[t][flag],
+                rest[t][flag][:fits],
                 (before - battery.floor_wh) / step if step > 0 else 0.0,
                 (stored + drift[t] - battery.floor_wh) / step if step > 0 else 0.0,
                 step,

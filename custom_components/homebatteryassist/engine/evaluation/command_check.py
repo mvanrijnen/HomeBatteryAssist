@@ -295,6 +295,12 @@ class CommandCheck:
         )
 
 
+# The steps of a look, as named in the log when one fails.
+READ_COMMAND = "Command check: reading the command"
+READ_STATE = "Command check: reading the state"
+CHECK = "Command check"
+
+
 class CommandMonitor:
     """Runs a ``CommandCheck`` per real battery every ``INTERVAL`` (also when
     the battery's power does not change, e.g. stuck at 0 W)."""
@@ -327,6 +333,23 @@ class CommandMonitor:
         }
         self._listeners: list[Callable[[], None]] = []
         self._unsub: CALLBACK_TYPE | None = None
+        # What goes wrong now per battery and step (logged once).
+        self._failing: set[tuple[str, str]] = set()
+
+    def _failed(self, config: BatteryConfig, step: str) -> None:
+        """Log an error (call it in ``except``): in full the first time, not
+        again every look for as long as it lasts."""
+        if (config.id, step) in self._failing:
+            _LOGGER.debug("%s of %s still fails", step, config.name, exc_info=True)
+            return
+        self._failing.add((config.id, step))
+        _LOGGER.exception(
+            "%s of %s failed; not logged again until it works", step, config.name
+        )
+
+    def _worked(self, config: BatteryConfig, step: str) -> None:
+        """The step works (again): a next error is logged."""
+        self._failing.discard((config.id, step))
 
     @callback
     def async_start(self) -> None:
@@ -371,19 +394,18 @@ class CommandMonitor:
         try:
             command = self._read(self.hass, config)
         except Exception:  # one battery's error must not stop the others
-            _LOGGER.exception(
-                "Command check: reading the command of %s failed", config.name
-            )
+            self._failed(config, READ_COMMAND)
             return None, True
+        self._worked(config, READ_COMMAND)
         if command is not None:
             return command, False
         try:
-            return None, not self._readable(self.hass, config)
+            readable = self._readable(self.hass, config)
         except Exception:  # one battery's error must not stop the others
-            _LOGGER.exception(
-                "Command check: reading the state of %s failed", config.name
-            )
+            self._failed(config, READ_STATE)
             return None, True
+        self._worked(config, READ_STATE)
+        return None, not readable
 
     @callback
     def async_check(self, now: datetime) -> None:
@@ -395,14 +417,16 @@ class CommandMonitor:
             try:
                 self._check_battery(now, config, check)
             except Exception:  # one battery's error must not stop the others
-                _LOGGER.exception("Command check of %s failed", config.name)
+                self._failed(config, CHECK)
+            else:
+                self._worked(config, CHECK)
         for listener in list(self._listeners):
             listener()
 
     def _check_battery(
         self, now: datetime, config: BatteryConfig, check: CommandCheck
     ) -> None:
-        """One look at one battery; returns the message to log, if any."""
+        """One look at one battery; tells it in *Why* when something changed."""
         state = self._batteries.states[config.id]
         command, command_unknown = self._read_safely(config)
         celsius = self._temperature(config)

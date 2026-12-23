@@ -176,13 +176,15 @@ class ActivityLog:
 
     def recent(self, days: int, now: datetime | None = None) -> list[dict[str, Any]]:
         """The periods of the last ``days``, newest first, with the average
-        price per period."""
+        price per period. They are kept in order of start: one that ended
+        before the last ``days`` can come after a longer one of another
+        battery that did not, so all are looked at."""
         now = now or dt_util.utcnow()
         since = (now - timedelta(days=days)).isoformat()
         result = []
         for period in reversed(self.periods):
             if period["end"] < since:
-                break
+                continue
             priced = period.get("priced_kwh") or 0.0
             result.append(
                 {
