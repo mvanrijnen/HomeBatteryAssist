@@ -351,7 +351,8 @@ const TEXT = {
     advantageUntil: "Advantage of arbitrage over NOM until here",
     vsNoneUntil: "Advantage over no battery until here",
     arbVsNom: "arbitrage vs. NOM: {diff} in the planning window",
-    batteryNote: "The battery plan is how HomeBatteryAssist would control the batteries; for now it is advice only.",
+    batteryNote: "The battery plan is how HomeBatteryAssist would control the batteries: advice, it controls none of them now.",
+    batteryNoteControl: "HomeBatteryAssist controls: {names}.",
     flowTitle: "Energy flows and expected consumption",
     navStart: "To the first measurement",
     navBack: "Back",
@@ -750,7 +751,8 @@ const TEXT = {
     advantageUntil: "Voordeel arbitrage t.o.v. NOM tot hier",
     vsNoneUntil: "Voordeel t.o.v. geen batterij tot hier",
     arbVsNom: "arbitrage t.o.v. NOM: {diff} in het planningsvenster",
-    batteryNote: "Het batterijplan is hoe HomeBatteryAssist de batterijen zou aansturen; voorlopig alleen advies.",
+    batteryNote: "Het batterijplan is hoe HomeBatteryAssist de batterijen zou aansturen: een advies, het stuurt er nu geen aan.",
+    batteryNoteControl: "HomeBatteryAssist stuurt aan: {names}.",
     flowTitle: "Energiestromen en verwacht verbruik",
     navStart: "Naar de eerste meting",
     navBack: "Terug",
@@ -2204,17 +2206,21 @@ class HomeBatteryAssistPanel extends HTMLElement {
 
   async _loadReview() {
     const r = this._review;
-    if (!r || r.busy) return;
-    r.busy = true;
+    if (!r) return;
+    // The newest request counts: an answer for a day or lead time that was
+    // clicked away meanwhile is dropped.
+    const asked = (r.asked = (r.asked || 0) + 1);
     r.data = null;
     this._render();
+    let data;
     try {
-      r.data = await this._hass.callWS({ type: "homebatteryassist/day_review", day: r.day, lead: r.lead });
+      data = await this._hass.callWS({ type: "homebatteryassist/day_review", day: r.day, lead: r.lead });
     } catch (err) {
       console.warn("HomeBatteryAssist: day review not available", err);
-      r.data = { failed: true };
+      data = { failed: true };
     }
-    r.busy = false;
+    if (r.asked !== asked) return;
+    r.data = data;
     this._render();
   }
 
@@ -2232,10 +2238,12 @@ class HomeBatteryAssistPanel extends HTMLElement {
     const priceFmt = (v) => `${Number(v).toFixed(3)}${unit ? ` ${unit}` : ""}`;
     const money = new Intl.NumberFormat(lang, { style: "currency", currency: this._hass?.config?.currency || "EUR", minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const axisFmt = (v) => money.format(Number(v));
-    // Step lines over slots: [start, value] for each slot of ``minutes``.
-    const steps = (rows, value, minutes) => {
+    // Step lines over slots: [start, value] for each slot of ``length``
+    // minutes (a number, or a function of the row).
+    const steps = (rows, value, length) => {
       const pts = [];
       for (let i = 0; i < rows.length; i++) {
+        const minutes = typeof length === "function" ? length(rows[i]) : length;
         const v = value(rows[i]);
         const next = rows[i + 1]?.[0];
         const end = next && next - rows[i][0] <= minutes * 60e3 ? next : rows[i][0] + minutes * 60e3;
@@ -2245,12 +2253,12 @@ class HomeBatteryAssistPanel extends HTMLElement {
       return pts;
     };
     const m = d.measured;
-    const step = m.length > 1 ? (m[1][0] - m[0][0]) / 60e3 : 15;
+    const step = (row) => row[6] || 15;
     const hf = d.house_forecast || [];
-    const hfStep = hf.length > 1 ? (hf[1][0] - hf[0][0]) / 60e3 : 15;
+    const hfStep = (row) => row[3] || 15;
     const rects = hf
       .filter(([, f, a]) => f != null && a != null)
-      .map(([ts, f, a]) => [ts, ts + hfStep * 60e3, f, a, a > f ? "#e53935" : "#43a047"]);
+      .map(([ts, f, a, minutes]) => [ts, ts + (minutes || 15) * 60e3, f, a, a > f ? "#e53935" : "#43a047"]);
     const series = [
       { points: steps(m, (row) => row[1], step), color: primary, label: t.houseMeasured, rects },
       { points: steps(hf, (row) => row[1], hfStep), color: primary, dashed: true, label: `${t.houseMeasured} (${t.reviewForecast})` },
@@ -3013,7 +3021,7 @@ class HomeBatteryAssistPanel extends HTMLElement {
           : `${forecastChart}${this._spreadForm(t, priceRows, (v) => `${axisFmt(v)}/kWh`)}${forecastLegend}
         <div class="muted">${esc(accText)}</div>
         <div class="muted small">${esc(t.flowPastInfo)}</div>
-        ${h.battery_forecast?.length ? `<div class="muted">${esc(this._planText(h, t))} · ${esc(t.batteryNote)}</div>` : ""}`
+        ${h.battery_forecast?.length ? `<div class="muted">${esc(this._planText(h, t))} · ${esc(this._batteryNote(t))}</div>` : ""}`
       }</div>
       ${socChart ? `<div class="chart wide"><h3>${esc(t.socTitle)}</h3>${socChart}</div>` : ""}
       ${this._temperatureChart(h, t, lang)}
@@ -3215,6 +3223,13 @@ class HomeBatteryAssistPanel extends HTMLElement {
     return `<div class="card planner"><span class="muted">${esc(t.plannerActive)}</span>
       <b>${esc(name.charAt(0).toUpperCase() + name.slice(1))}</b> <small class="muted">(${esc(kind)})</small>${esc(saving)}${warn}
       ${this._controlLine(s.control, t)}${module(t.plannerForecaster, p.forecaster, t.forecasterNames)}${module(t.plannerTariff, p.tariff, t.tariffNames)}${module(t.plannerPvCorrector, p.pv_corrector, t.pvCorrectorNames)}${this._interceptorLine(p.interceptor, t)}</div>`;
+  }
+
+  // Beside the plan: advice, or which batteries HomeBatteryAssist controls
+  // (one that is held or paused now is not: the control line says why).
+  _batteryNote(t) {
+    const names = (this._status?.control?.batteries || []).filter((b) => !b.held).map((b) => b.name);
+    return names.length ? t.batteryNoteControl.replace("{names}", () => names.join(", ")) : t.batteryNote;
   }
 
   // Control by HomeBatteryAssist: the mode and per battery active / why held.

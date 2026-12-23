@@ -1155,14 +1155,14 @@
       "step": {
         "user": {
           "title": "Batterij",
-          "description": "Deze batterijen zijn gevonden in andere integrations. Kies er een om hem te koppelen met alle waarden ingevuld, of koppel een batterij handmatig. HomeBatteryAssist leest de batterij voorlopig alleen uit; de integratie die hem aanstuurt blijft dat doen.",
+          "description": "Deze batterijen zijn gevonden in andere integrations. Kies er een om hem te koppelen met alle waarden ingevuld, of koppel een batterij handmatig. HomeBatteryAssist leest de batterij alleen uit en de integratie die hem aanstuurt blijft dat doen, tenzij je HomeBatteryAssist de batterij laat aansturen.",
           "data": {
             "source": "Batterij"
           }
         },
         "reconfigure": {
           "title": "Batterij",
-          "description": "Koppel een thuisbatterij via de entiteiten van zijn eigen integratie (voorlopig alleen uitlezen). Het laden en ontladen van de batterij wordt buiten het huisverbruik gehouden.",
+          "description": "Koppel een thuisbatterij via de entiteiten van zijn eigen integratie, of over een directe verbinding. HomeBatteryAssist leest hem alleen uit, tenzij je het de batterij laat aansturen (*Aangestuurd door HomeBatteryAssist* hier en *Besturing aan* in de instellingen). Het laden en ontladen van de batterij wordt buiten het huisverbruik gehouden.",
           "data": {
             "name": "Naam",
             "soc_sensor": "Sensor vulling",
@@ -1214,7 +1214,7 @@
         },
         "battery": {
           "title": "Batterij",
-          "description": "Koppel een thuisbatterij via de entiteiten van zijn eigen integratie (voorlopig alleen uitlezen). Het laden en ontladen van de batterij wordt buiten het huisverbruik gehouden.",
+          "description": "Koppel een thuisbatterij via de entiteiten van zijn eigen integratie, of over een directe verbinding. HomeBatteryAssist leest hem alleen uit, tenzij je het de batterij laat aansturen (*Aangestuurd door HomeBatteryAssist* hier en *Besturing aan* in de instellingen). Het laden en ontladen van de batterij wordt buiten het huisverbruik gehouden.",
           "data": {
             "name": "Naam",
             "soc_sensor": "Sensor vulling",

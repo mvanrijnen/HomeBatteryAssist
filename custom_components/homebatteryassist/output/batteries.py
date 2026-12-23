@@ -383,16 +383,22 @@ class BatterySensor(_BatteryEntityBase):
         else:
             # With a twin it is only measured: the twin is planned in its place.
             twinned = battery_id in twinned_ids(self._batteries.configs)
-            if dutch:
+            control = entry.runtime_data.control
+            if control is not None and battery_id in control.controllers:
+                note = (
+                    "aangestuurd door HomeBatteryAssist"
+                    if dutch
+                    else "controlled by HomeBatteryAssist"
+                )
+            elif twinned:
                 note = (
                     "alleen gemeten, de tweeling wordt gepland"
-                    if twinned
-                    else "alleen lezen"
+                    if dutch
+                    else "measured only, the twin is planned"
                 )
-                home = "Thuisbatterij"
             else:
-                note = "measured only, the twin is planned" if twinned else "read-only"
-                home = "Home battery"
+                note = "alleen lezen" if dutch else "read-only"
+            home = "Thuisbatterij" if dutch else "Home battery"
             model = f"{model} ({note})" if model else f"{home} ({note})"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, battery_id)},

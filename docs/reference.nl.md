@@ -288,7 +288,7 @@ Een apparaat waarvan het verbruik buiten het huisverbruik wordt gehouden, bijvoo
 
 ### Batterij {#device-battery}
 
-Koppel een thuisbatterij via de entiteiten van zijn eigen integratie (voorlopig alleen uitlezen). Het laden en ontladen van de batterij wordt buiten het huisverbruik gehouden.
+Koppel een thuisbatterij via de entiteiten van zijn eigen integratie, of over een directe verbinding. HomeBatteryAssist leest hem alleen uit, tenzij je het de batterij laat aansturen (*Aangestuurd door HomeBatteryAssist* hier en *Besturing aan* in de instellingen). Het laden en ontladen van de batterij wordt buiten het huisverbruik gehouden.
 
 | Veld | Uitleg |
 |---|---|

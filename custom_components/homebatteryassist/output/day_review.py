@@ -16,8 +16,10 @@ one, shortly before (0-1 h, else the nearest there is).
 from __future__ import annotations
 
 from bisect import bisect_right
+from collections import Counter
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
+from itertools import pairwise
 from typing import Any
 
 import voluptuous as vol
@@ -50,6 +52,26 @@ def day_bounds(day: date) -> tuple[datetime, datetime]:
     start = dt_util.start_of_local_day(day)
     end = dt_util.start_of_local_day(start + timedelta(hours=26))
     return dt_util.as_utc(start), dt_util.as_utc(end)
+
+
+def slot_minutes(records: list[dict[str, Any]], rows: list[list[Any]]) -> list[float]:
+    """The length of the forecast slot of each row (``[time ms, ...]``).
+
+    That of the history record it was compared with; without one the usual
+    length of the day's records, else the shortest step between the rows
+    (never the first: slots can be missing), at most an hour.
+    """
+    lengths: dict[int, float] = {}
+    for r in records:
+        when = dt_util.parse_datetime(r["start"])
+        if when is not None and r.get("minutes"):
+            lengths[_ms(when)] = float(r["minutes"])
+    if lengths:
+        usual = Counter(lengths.values()).most_common(1)[0][0]
+    else:
+        gaps = [(b[0] - a[0]) / 60000 for a, b in pairwise(rows) if b[0] > a[0]]
+        usual = min([*gaps, 60.0]) if gaps else 15.0
+    return [lengths.get(row[0], usual) for row in rows]
 
 
 def day_review(
@@ -89,6 +111,7 @@ def day_review(
                 round(battery),
                 round(excluded),
                 round(grid),
+                float(r.get("minutes") or 15),
             ]
         )
         totals["house"] += house * hours / 1000
@@ -109,24 +132,25 @@ def day_review(
         return out
 
     house_fc = forecast("consumption")
+    house_minutes = slot_minutes(within(records), house_fc)
     pv_fc = forecast(pv_kind if results.get(pv_kind) else "pv")
     prices = forecast("price")
 
-    def energy(rows: list[list[Any]], minutes: float) -> tuple[float, float] | None:
+    def energy(
+        rows: list[list[Any]], minutes: list[float]
+    ) -> tuple[float, float] | None:
         """(forecast, measured) kWh over the slots that have both."""
-        both = [(f, a) for _, f, a in rows if f is not None and a is not None]
+        both = [
+            (f * length / 60000, a * length / 60000)
+            for (_, f, a), length in zip(rows, minutes, strict=True)
+            if f is not None and a is not None
+        ]
         if not both:
             return None
-        hours = minutes / 60
         return (
-            round(sum(f for f, _ in both) * hours / 1000, 2),
-            round(sum(a for _, a in both) * hours / 1000, 2),
+            round(sum(f for f, _ in both), 2),
+            round(sum(a for _, a in both), 2),
         )
-
-    def step_minutes(rows: list[list[Any]], default: float) -> float:
-        if len(rows) < 2:
-            return default
-        return max((rows[1][0] - rows[0][0]) / 60000, 1.0)
 
     priced = [(f, a) for _, f, a in prices if f is not None and a is not None]
     plan = within(plan_records)
@@ -135,10 +159,12 @@ def day_review(
         "start": _ms(start),
         "end": _ms(end),
         "lead": lead,
-        # [time ms, house, PV, battery (+ charging), excluded, grid] W
+        # [time ms, house, PV, battery (+ charging), excluded, grid] W, minutes
         "measured": measured,
-        # [time ms, forecast W, measured W] per forecast slot
-        "house_forecast": house_fc,
+        # [time ms, forecast W, measured W, minutes] per forecast slot
+        "house_forecast": [
+            [*row, length] for row, length in zip(house_fc, house_minutes, strict=True)
+        ],
         # [time ms, forecast W (Wh per hour), measured W] per hour
         "pv_forecast": pv_fc,
         # [time ms, estimated price, published price] per price slot
@@ -150,8 +176,8 @@ def day_review(
             if (t := dt_util.parse_datetime(r["start"])) is not None
         ],
         "totals": {k: round(v, 2) for k, v in totals.items()},
-        "house_vs": energy(house_fc, step_minutes(house_fc, 15)),
-        "pv_vs": energy(pv_fc, step_minutes(pv_fc, 60)),
+        "house_vs": energy(house_fc, house_minutes),
+        "pv_vs": energy(pv_fc, [60.0] * len(pv_fc)),  # per hour
         "price_vs": (
             round(sum(f for f, _ in priced) / len(priced), 4),
             round(sum(a for _, a in priced) / len(priced), 4),

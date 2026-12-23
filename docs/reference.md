@@ -288,7 +288,7 @@ A device whose consumption is kept out of the house consumption, e.g. an EV char
 
 ### Battery {#device-battery}
 
-Link a home battery through the entities of its own integration (for now read-only). Its charging and discharging is kept out of the house consumption.
+Link a home battery through the entities of its own integration, or over a direct connection. HomeBatteryAssist only reads it, unless you let it control the battery (*Controlled by HomeBatteryAssist* here and *Control on* in the settings). Its charging and discharging is kept out of the house consumption.
 
 | Field | Explanation |
 |---|---|
