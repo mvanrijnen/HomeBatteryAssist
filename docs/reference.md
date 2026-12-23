@@ -440,7 +440,7 @@ Callable from automations and scripts (see [Working with other integrations](int
 |---|---|
 | **Days** | How many days back to import (at most the retention of 28 days). |
 | **Consumption sensor (optional)** | Take over the house consumption of this sensor instead of reconstructing it, e.g. from Omnibattery. |
-| **Older battery power sensors (optional)** | Earlier power sensors of the battery (same direction), used for the period before its current sensor existed. |
+| **Older battery power sensors (optional)** | Earlier power sensors of the battery (same direction), used for the period before its current sensor existed, or when it is read directly (then with the sign set in its form). |
 | **Replace own measurements** | Let imported values replace own measurements in the same periods. |
 
 ### Adjust consumption forecast {#action-adjust-forecast}

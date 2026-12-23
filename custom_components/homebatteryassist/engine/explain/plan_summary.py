@@ -38,6 +38,7 @@ from .plan_phases import (
 )
 
 MAX_SPANS = 3  # periods per kind in the plan line
+IMPORT_W = 100.0  # from this grid import the sun does not cover the house
 STATE_MAX = 255  # Home Assistant's limit for a state
 MIN_STANDBY_WH = 100.0  # standby use worth naming in the plan line
 
@@ -58,7 +59,8 @@ TEXT = {
             "grid_only": "Wachten",
         },
         "now": "{kind} tot {until}: {reason}.",
-        "sun_covers": "De batterijen doen niets: de zon dekt het huis.",
+        "sun_covers": "De batterijen doen niets: volgens het plan dekt de zon het huis.",
+        "sun_short": "Er komt nu {power} uit het net: minder zon of meer verbruik dan voorspeld.",
         "no_plan": "Nog geen plan.",
         "price_now": "Stroom kost nu {price} per kWh.",
         "idle_both": "Gebruiken van de batterijen loont pas boven {use} per kWh, laden uit het net onder {charge} (na verlies, slijtage en marge).",
@@ -113,7 +115,8 @@ TEXT = {
             "grid_only": "Waiting",
         },
         "now": "{kind} until {until}: {reason}.",
-        "sun_covers": "The batteries are idle: the sun covers the house.",
+        "sun_covers": "The batteries are idle: the plan expects the sun to cover the house.",
+        "sun_short": "Now {power} comes from the grid: less sun or more consumption than forecast.",
         "no_plan": "No plan yet.",
         "price_now": "Power costs {price} per kWh now.",
         "idle_both": "Using the batteries only pays above {use} per kWh, charging from the grid below {charge} (after losses, wear and margin).",
@@ -269,9 +272,11 @@ def _now_line(
     lang: str,
     currency: str | None,
     plan: BatteryPlan | None = None,
+    grid_w: float | None = None,
 ) -> tuple[str, str, Phase | None]:
     """The ``now`` line, its short form (the sensor state: what the
-    batteries do, the price now and the thresholds) and the phase now."""
+    batteries do, the price now and the thresholds) and the phase now.
+    ``grid_w``: the measured grid power now (+ import), when known."""
     text = TEXT[lang]
     slot = next((s for s in slots if s.start <= now < s.end), None)
     if slot is None:
@@ -279,6 +284,8 @@ def _now_line(
     phase = reason_now(slots, now, mode, floor_soc, lang, currency)
     if phase is None:
         line = short = text["sun_covers"]
+        if grid_w is not None and grid_w >= IMPORT_W:
+            line += " " + text["sun_short"].format(power=f"{round(grid_w, -1):.0f} W")
     else:
         until = _at(phase.end, lang, now)
         line = text["now"].format(
@@ -491,15 +498,18 @@ def plan_summary(
     pv_wh: Mapping[datetime, float] | None = None,
     published_until: datetime | None = None,
     power_limits: Sequence[Mapping[str, Any]] = (),
+    grid_w: float | None = None,
 ) -> dict[str, Any]:
     """The lines of the summary (``now``, ``power``, ``next``, ``plan``,
     ``sun``, ``cheapest``; None when there is nothing to say), ``lines``
     (label and text, in order, for the dashboard) and the thresholds of now.
     ``power_limits``: per battery planned with less power for its
-    temperature its name, temperature and powers (``ForecastCoordinator``)."""
+    temperature its name, temperature and powers (``ForecastCoordinator``).
+    ``grid_w``: the measured grid power now (+ import); only where the text is
+    made anew all the time (the dashboard, not the sensor)."""
     lang = _lang(language)
     now_text, short, current = _now_line(
-        slots, now, mode, floor_soc, lang, currency, plan
+        slots, now, mode, floor_soc, lang, currency, plan, grid_w
     )
     slot = next((s for s in slots if s.start <= now < s.end), None)
     out: dict[str, Any] = {

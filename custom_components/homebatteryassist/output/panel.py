@@ -605,7 +605,10 @@ def _summary(data: Any) -> list[dict[str, str]]:
         return []
     configs = [s.config for s in data.batteries.plan_states() if s.soc is not None]
     try:
-        return data.forecast.plan_summary(configs)["lines"]
+        flow = data.measurements.meter_flow
+        return data.forecast.plan_summary(
+            configs, grid_w=flow.grid_w if flow is not None else None
+        )["lines"]
     except Exception:  # the panel must not fail on an explanation
         _LOGGER.exception("Plan summary failed")
         return []

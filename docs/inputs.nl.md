@@ -109,4 +109,4 @@ Optioneel. Een **voorspelling van de buitentemperatuur** (weerentiteit, KNMI, We
 
 ## Historie {#history}
 
-Optioneel, eenmalig: de actie **Verbruikshistorie importeren** vult de historie (tot 28 dagen) uit de statistieken van Home Assistant van de sensoren hierboven. Dan zijn de voorspellingen vanaf dag één goed. Een periode zonder statistieken van het net, een batterij of een uitgesloten apparaat wordt overgeslagen. Zonder import leert HomeBatteryAssist vanaf het moment van installeren.
+Optioneel, eenmalig: de actie **Verbruikshistorie importeren** vult de historie (tot 28 dagen) uit de statistieken van Home Assistant van de sensoren hierboven. Dan zijn de voorspellingen vanaf dag één goed. Een periode zonder statistieken van het net, een batterij of een uitgesloten apparaat wordt overgeslagen. Een batterij die alleen direct wordt uitgelezen heeft geen statistieken van haar vermogen: geef de sensoren op die het eerder maten (*Oudere vermogensensoren batterij*) of neem een kant-en-klare verbruikssensor over, anders wordt de import geweigerd. Zonder import leert HomeBatteryAssist vanaf het moment van installeren.

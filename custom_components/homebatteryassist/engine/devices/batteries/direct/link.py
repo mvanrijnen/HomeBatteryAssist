@@ -277,13 +277,17 @@ class DirectLink:
 
     # -- for the status sensor --------------------------------------------
     def as_dict(self) -> dict[str, Any]:
-        """The connection and the last reading."""
+        """The connection and the last reading (attributes of its sensor:
+        without the address, also not in an error's text)."""
         reading = self.reading
+        address = str(self.driver.address or "")
+        error = self.error
+        if error and address:
+            error = error.replace(address, "***")
         return {
             "driver": self.driver.name,
-            "address": self.driver.address,
             "state": self.state,
-            "error": self.error,
+            "error": error,
             "last_read": self.read_at.isoformat() if self.read_at else None,
             "soc": reading.soc if reading else None,
             "power": reading.power_w if reading else None,

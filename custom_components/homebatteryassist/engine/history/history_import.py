@@ -50,12 +50,17 @@ class Term:
     # device: before it existed it was 0 W; a gap in between is unknown,
     # as live, not 0 W)
     required_within: bool = False
+    # The only history of a battery that is read directly now: from its first
+    # statistic on, one of these sensors must have a value (without any
+    # statistic: no period can be imported).
+    required_one: bool = False
 
 
 def formula_terms(
     entry: ConfigEntry, battery_power_history: Iterable[str] = ()
 ) -> list[Term]:
     """The live house consumption formula as weighted sensors."""
+    battery_power_history = list(battery_power_history)
     data = entry.runtime_data
     if data.measurements.direct is not None:
         # A meter read directly has no history in Home Assistant.
@@ -85,13 +90,21 @@ def formula_terms(
     ]
     real = [b for b in data.batteries.configs if not b.virtual]
     for index, battery in enumerate(real):
-        if not battery.power_sensor:
-            continue  # read directly only: no sensor history to import
         # house -= charging; charging = -sensor if the sensor is + discharging.
         weight = 1.0 if battery.power_sign == SIGN_DISCHARGING_POSITIVE else -1.0
-        terms.append(Term(battery.power_sensor, weight, required_within=True))
+        if battery.power_sensor:
+            terms.append(Term(battery.power_sensor, weight, required_within=True))
+        elif index > 0 or not battery_power_history:
+            # Read directly only: no history of it, so its charging would be
+            # imported as house consumption (and its discharging as none).
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="import_direct_battery",
+                translation_placeholders={"name": battery.name},
+            )
         if index == 0:  # older sensors of the (first) battery, same sign
-            terms += [Term(e, weight) for e in battery_power_history]
+            only = not battery.power_sensor
+            terms += [Term(e, weight, required_one=only) for e in battery_power_history]
     return terms
 
 
@@ -109,7 +122,15 @@ def combine(
         for t in terms
         if t.required_within and (known := series.get(t.entity_id))
     }
+    either = [series.get(t.entity_id, {}) for t in terms if t.required_one]
+    since = min((min(known) for known in either if known), default=None)
     for start in starts:
+        if (
+            either
+            and (since is None or start >= since)
+            and not any(start in known for known in either)
+        ):
+            continue
         total = 0.0
         complete = True
         for term in terms:

@@ -2017,11 +2017,15 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         return sum(max(c.min_soc, reserve) * c.capacity_kwh for c in configs) / capacity
 
     def plan_summary(
-        self, configs: list[Any], now: datetime | None = None
+        self,
+        configs: list[Any],
+        now: datetime | None = None,
+        grid_w: float | None = None,
     ) -> dict[str, Any]:
         """The plan at a glance (``explain.plan_summary``) for the planned
         batteries ``configs``: now, next, the plan in one line, the sun and
-        the cheapest published price, with the price thresholds of now."""
+        the cheapest published price, with the price thresholds of now.
+        ``grid_w``: the measured grid power now, for the dashboard."""
         now = now or dt_util.utcnow()
         data = self.data
         plan = data.selected_plan
@@ -2038,6 +2042,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             data.pv_wh,
             until,
             [self.power_limits[c.id] for c in configs if c.id in self.power_limits],
+            grid_w,
         )
 
     def outdoor_temperature(self) -> float | None:

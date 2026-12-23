@@ -1993,7 +1993,7 @@
         },
         "battery_power_history": {
           "name": "Oudere vermogensensoren batterij (optioneel)",
-          "description": "Eerdere vermogensensoren van de batterij (zelfde richting), gebruikt voor de periode voordat de huidige sensor bestond."
+          "description": "Eerdere vermogensensoren van de batterij (zelfde richting), gebruikt voor de periode voordat de huidige sensor bestond, of als ze direct wordt uitgelezen (dan met het teken uit haar formulier)."
         },
         "replace": {
           "name": "Eigen metingen vervangen",
@@ -2133,6 +2133,9 @@
     },
     "import_direct_meter": {
       "message": "De netmeter wordt rechtstreeks uitgelezen, dus Home Assistant heeft daar geen geschiedenis van. Kies een sensor met het huisverbruik om over te nemen (source_entity)."
+    },
+    "import_direct_battery": {
+      "message": "{name} wordt direct uitgelezen, dus Home Assistant heeft geen historie van haar vermogen: haar laden zou tellen als huisverbruik. Geef sensoren op die haar vermogen eerder maten (battery_power_history, voor de eerste batterij; met het teken uit haar formulier), of een sensor met het huisverbruik om over te nemen (source_entity)."
     },
     "import_direct_pv": {
       "message": "Een zonnebron wordt rechtstreeks door een meter uitgelezen, dus Home Assistant heeft daar geen geschiedenis van. Kies een sensor met het huisverbruik om over te nemen (source_entity)."

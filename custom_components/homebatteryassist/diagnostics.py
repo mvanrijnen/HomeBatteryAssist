@@ -8,19 +8,32 @@ from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
+from .const import (
+    CONF_BATTERY_METER_ADDRESS,
+    CONF_DIRECT_ADDRESS,
+    CONF_INVERTER_ADDRESS,
+    CONF_METER_ADDRESS,
+    CONF_PV_ADDRESS,
+)
 from .engine.evaluation.pv_corrections import BUILTIN as PV_CORRECTORS
 from .engine.measure.battery_monitor import direct_link
 from .models import HomeBatteryAssistConfigEntry
 
 RECENT_RECORDS = 12
+# Addresses of devices (every ``CONF_*_ADDRESS``, tested): also masked where
+# they are part of a text.
+_ADDRESS_KEYS = {
+    CONF_METER_ADDRESS,
+    CONF_PV_ADDRESS,
+    CONF_INVERTER_ADDRESS,
+    CONF_BATTERY_METER_ADDRESS,
+    CONF_DIRECT_ADDRESS,
+}
 # Left out of the download (it is often attached to public issues).
 TO_REDACT = {
+    *_ADDRESS_KEYS,
     "weather_api_key",
     "weather_location",
-    "meter_address",
-    "pv_address",
-    "inverter_address",
-    "battery_meter_address",
     "notify_targets",
     "storage_url",
 }
@@ -211,14 +224,6 @@ async def async_get_config_entry_diagnostics(
     # An address also in a text (a meter that gave no value: "label 1.2.3.4"
     # in the missing inputs and in Why): masked everywhere.
     return _mask(result, _addresses(entry))
-
-
-_ADDRESS_KEYS = {
-    "meter_address",
-    "pv_address",
-    "inverter_address",
-    "battery_meter_address",
-}
 
 
 def _addresses(entry: Any) -> list[str]:

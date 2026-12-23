@@ -109,4 +109,4 @@ Optional. An **outdoor temperature forecast** (weather entity, KNMI, Weerlive wi
 
 ## History {#history}
 
-Optional, once: the action **Import consumption history** fills the history (up to 28 days) from Home Assistant's statistics of the sensors above. Then the forecasts are good from day one. A period without statistics of the grid, a battery or an excluded device is skipped. Without importing, HomeBatteryAssist learns from the moment it is installed.
+Optional, once: the action **Import consumption history** fills the history (up to 28 days) from Home Assistant's statistics of the sensors above. Then the forecasts are good from day one. A period without statistics of the grid, a battery or an excluded device is skipped. A battery that is only read directly has no statistics of its power: give the sensors that measured it before (*Older battery power sensors*) or take over a ready-made consumption sensor, else the import is refused. Without importing, HomeBatteryAssist learns from the moment it is installed.

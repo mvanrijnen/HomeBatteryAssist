@@ -440,7 +440,7 @@ Aan te roepen vanuit automatiseringen en scripts (zie [Werken met andere integra
 |---|---|
 | **Dagen** | Hoeveel dagen terug importeren (maximaal de bewaartermijn van 28 dagen). |
 | **Verbruikssensor (optioneel)** | Neem het huisverbruik van deze sensor over in plaats van het te reconstrueren, bijvoorbeeld van Omnibattery. |
-| **Oudere vermogensensoren batterij (optioneel)** | Eerdere vermogensensoren van de batterij (zelfde richting), gebruikt voor de periode voordat de huidige sensor bestond. |
+| **Oudere vermogensensoren batterij (optioneel)** | Eerdere vermogensensoren van de batterij (zelfde richting), gebruikt voor de periode voordat de huidige sensor bestond, of als ze direct wordt uitgelezen (dan met het teken uit haar formulier). |
 | **Eigen metingen vervangen** | Laat geïmporteerde waarden eigen metingen in dezelfde perioden vervangen. |
 
 ### Verbruiksvoorspelling aanpassen {#action-adjust-forecast}
