@@ -11,6 +11,9 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from homeassistant.core import HomeAssistant
 
+from custom_components.homebatteryassist.engine.devices.batteries.direct.base import (
+    DirectReading,
+)
 from custom_components.homebatteryassist.engine.devices.batteries.indevolt import (
     flex_direct_http as indevolt,
 )
@@ -472,11 +475,21 @@ async def test_indevolt_refuses_control(
 def test_indevolt_command_validation() -> None:
     """Only valid realtime tuples; discharge target never below the reserve."""
     state = {"6002": 12, "6105": 10, "11011": 2400, "115": 3000}
-    assert indevolt.IndevoltHttpDriver.command(-800, state) == (2, 800, 10)
-    assert indevolt.IndevoltHttpDriver.command(0.3, state) == (0, 0, 0)
+    assert indevolt.IndevoltHttpDriver.realtime_command(-800, state) == (2, 800, 10)
+    assert indevolt.IndevoltHttpDriver.realtime_command(0.3, state) == (0, 0, 0)
     with pytest.raises(ValueError):
         indevolt.valid_realtime((1, 20000, 50))
     with pytest.raises(ValueError):
         indevolt.valid_realtime((3, 100, 50))
     with pytest.raises(ValueError):
         indevolt.valid_realtime((1, 100.0, 50))
+
+
+def test_indevolt_command_is_the_reading_based_base_method(
+    hass: HomeAssistant,
+) -> None:
+    """The realtime tuple builder does not replace the base ``command`` that
+    the command check calls with a reading (it raised TypeError before)."""
+    driver = indevolt.IndevoltHttpDriver(hass, "192.0.2.30")
+    _enable(driver)
+    assert driver.command(DirectReading()) is None

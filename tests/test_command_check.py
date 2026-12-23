@@ -1,6 +1,8 @@
 """Tests for the check whether a battery follows its command."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -14,6 +16,7 @@ from custom_components.homebatteryassist.engine.devices.batteries import (
 )
 from custom_components.homebatteryassist.engine.evaluation.command_check import (
     CommandCheck,
+    CommandMonitor,
     follows,
     reason_for,
 )
@@ -292,3 +295,42 @@ def test_unreadable_command_keeps_the_problem() -> None:
             is None
         )
     assert check.problem
+
+
+class _Log:
+    """Records the decisions logged."""
+
+    def __init__(self) -> None:
+        self.entries: list[tuple[tuple, dict]] = []
+
+    def async_log(self, *args, **kwargs) -> None:
+        self.entries.append((args, kwargs))
+
+
+def test_command_monitor_read_error_does_not_stop_other_batteries(
+    hass: HomeAssistant,
+) -> None:
+    """A battery whose command cannot be read (its reader raises) does not
+    stop the check of the batteries after it."""
+    other = replace(CONFIG, id="b2", name="Other")
+    states = {
+        "b1": SimpleNamespace(soc=50.0, power_w=0.0),
+        "b2": SimpleNamespace(soc=50.0, power_w=0.0),
+    }
+    batteries = SimpleNamespace(configs=[CONFIG, other], states=states)
+
+    def read(_hass: HomeAssistant, config: BatteryConfig) -> BatteryCommand | None:
+        if config.id == "b1":
+            raise TypeError("command() missing 1 required positional argument")
+        return BatteryCommand(1000)
+
+    decisions = _Log()
+    monitor = CommandMonitor(
+        hass, batteries, decisions, read=read, readable=lambda _h, _c: True
+    )
+    monitor.async_check(T0)
+    # The second battery was checked, the first one's error is treated as
+    # unknown (its command is not readable now).
+    assert monitor.state("b2")["command_w"] == 1000.0
+    assert monitor.state("b1")["command_w"] is None
+    assert monitor.state("b1")["not_following"] is False
