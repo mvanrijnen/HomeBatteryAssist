@@ -122,6 +122,9 @@ class BatteryPlan:
     floor_wh: float = 0.0
     keep_wh: float = math.inf
     overflow_per_kwh: float | None = None
+    # (import, export) price the costs count with in slots without a price: the
+    # average of the others (a gap before the first price).
+    gap_prices: tuple[float, float] | None = None
 
     def stored_value(self, soc: float) -> float:
         """What the energy at ``soc`` % is worth, as the plan's costs count it
@@ -690,6 +693,21 @@ def finalise(
     thresholds = result.thresholds or []
     out: list[PlanSlot] = []
     cost_with = cost_without = 0.0
+    priced = [s for s in data.slots if s.price is not None]
+    avg_price = sum(s.price for s in priced) / len(priced) if priced else 0.0
+    # Slots without a price count at the average, so plans stay comparable.
+    gap_prices = (
+        (
+            avg_price,
+            sum(
+                s.export_price if s.export_price is not None else s.price
+                for s in priced
+            )
+            / len(priced),
+        )
+        if priced and len(priced) < len(data.slots)
+        else None
+    )
     for index, slot in enumerate(data.slots):
         try:
             requested = float(result.powers[index])
@@ -810,11 +828,15 @@ def finalise(
             use_above = max(use_above, lowest)
         if charge_below is not None and rules.max_charge_price is not None:
             charge_below = min(charge_below, rules.max_charge_price)
-        if data.priced:
-            export = slot.export_price if slot.export_price is not None else slot.price
-            cost_with += grid_cost(grid, hours, slot.price, export)
+        if priced:
+            if slot.price is None:
+                price, export = gap_prices or (0.0, 0.0)
+            else:
+                price = slot.price
+                export = slot.export_price if slot.export_price is not None else price
+            cost_with += grid_cost(grid, hours, price, export)
             cost_with += abs(power) * hours / 1000 * data.cycle_cost
-            cost_without += grid_cost(slot.net_w, hours, slot.price, export)
+            cost_without += grid_cost(slot.net_w, hours, price, export)
         out.append(
             PlanSlot(
                 slot.start,
@@ -833,9 +855,8 @@ def finalise(
             )
         )
     strategy = result.strategy or mode
-    if not data.priced:
+    if not priced:
         return BatteryPlan(mode, strategy, out, None, None)
-    avg_price = sum(s.price for s in data.slots) / len(data.slots)
     # Count the change in stored energy at its value, so "with" and "without"
     # are comparable over the same window; valued as arbitrage values what is
     # left (``outlook_split``: what the next sun fills anyway at its export
@@ -865,6 +886,7 @@ def finalise(
         floor_wh=floor,
         keep_wh=keep,
         overflow_per_kwh=overflow,
+        gap_prices=gap_prices,
     )
 
 
@@ -1129,6 +1151,8 @@ def slot_costs(
                 else slot.price * export_factor
             )
             cost += grid_cost(slot.grid_w, hours, slot.price, export)
+        elif plan.gap_prices is not None:
+            cost += grid_cost(slot.grid_w, hours, *plan.gap_prices)
         costs.append(cost)
     return costs
 

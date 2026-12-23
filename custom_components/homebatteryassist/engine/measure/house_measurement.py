@@ -105,6 +105,16 @@ ENTITY_INTERVAL = timedelta(seconds=10)  # entities with a direct meter
 # nothing acts on an old phase load. Checked every STALE_CHECK.
 GRID_STALE = timedelta(seconds=90)
 STALE_CHECK = timedelta(seconds=15)
+# A PV or excluded device's sensor that shows a real power (DEVICE_STALE_W) and
+# is not reported anew this long is frozen: it counts as without a value. Much
+# longer than the grid (many report every few minutes, or only a change), and
+# at least DEVICE_GAPS times its own longest report interval (at most
+# DEVICE_MAX_GAP is learned).
+PV_STALE = timedelta(minutes=30)
+EXCLUDED_STALE = timedelta(hours=1)
+DEVICE_STALE_W = 50.0
+DEVICE_GAPS = 3
+DEVICE_MAX_GAP = timedelta(minutes=20)
 
 
 # Current and voltage sensors in another unit than A / V.
@@ -227,6 +237,11 @@ class MeasurementInput:
         self._unsub_direct: CALLBACK_TYPE | None = None
         self._unsub_stale: CALLBACK_TYPE | None = None
         self.stale: list[str] = []  # grid sensors frozen now
+        # PV / excluded device sensors frozen now, and those told in *Why*.
+        self.frozen_devices: set[str] = set()
+        self._told_frozen: set[str] = set()
+        # Sensor -> (last report, its longest report interval so far).
+        self._reports: dict[str, tuple[datetime, timedelta]] = {}
         self.pv_sources = _subentry_devices(entry, SUBENTRY_PV_SOURCE)
         self.excluded_loads = _subentry_devices(entry, SUBENTRY_EXCLUDED_LOAD)
         # PV sources read directly by a meter driver (e.g. a kWh meter)
@@ -352,7 +367,12 @@ class MeasurementInput:
             for b in self.batteries
             if (link := direct_link(self.hass, b)) is not None
         ]
-        if self.grid_phases or any(b.power_sensor for b in self.batteries):
+        if (
+            self.grid_phases
+            or self.pv_sensors
+            or self.excluded_sensors
+            or any(b.power_sensor for b in self.batteries)
+        ):
             self._unsub_stale = async_track_time_interval(
                 self.hass, self._async_check_stale, STALE_CHECK
             )
@@ -360,11 +380,42 @@ class MeasurementInput:
 
     @callback
     def _async_check_stale(self, now: datetime) -> None:
-        """A frozen grid sensor sends no event: recalculate when one froze,
-        or when it is reported again with the same value."""
+        """A frozen sensor sends no event: recalculate when one froze, or
+        when it is reported again with the same value."""
         frozen = bool(self._stale_grid(now))
-        if frozen != bool(self.stale) or (frozen and self.flow is not None):
+        if (
+            frozen != bool(self.stale)
+            or (frozen and self.flow is not None)
+            or self._find_frozen_devices(now) != self.frozen_devices
+        ):
             self._update(now)
+
+    def _find_frozen_devices(self, now: datetime) -> set[str]:
+        """The PV and excluded device sensors frozen at a real power (e.g. an
+        inverter's integration hanging: its last power would count as house
+        consumption all night). Not in the first minutes after a start."""
+        frozen: set[str] = set()
+        for sensors, limit in (
+            (self.pv_sensors, PV_STALE),
+            (self.excluded_sensors, EXCLUDED_STALE),
+        ):
+            for sensor in sensors:
+                seen = self._reported(sensor)
+                if seen is None:
+                    continue
+                last, gap = self._reports.get(sensor, (seen, timedelta(0)))
+                if seen > last:
+                    gap = max(gap, min(seen - last, DEVICE_MAX_GAP))
+                self._reports[sensor] = (seen, gap)
+                watts = state_to_watts(self.hass.states.get(sensor))
+                if (
+                    watts is not None
+                    and abs(watts) >= DEVICE_STALE_W
+                    and now >= self._quiet_until
+                    and now - seen > max(limit, DEVICE_GAPS * gap)
+                ):
+                    frozen.add(sensor)
+        return frozen
 
     def _stale_grid(self, now: datetime) -> list[str]:
         """The grid sensors of each phase whose newest report is older than
@@ -491,9 +542,10 @@ class MeasurementInput:
 
         Unknown if any grid measurement is unknown or frozen, a battery's
         power is unknown or frozen at a real power, an excluded device has no
-        value, or PV drops out while it was producing; sensors that do not
-        exist at all count as 0 W.
+        value (or is frozen), or PV drops out (or freezes) while it was
+        producing; sensors that do not exist at all count as 0 W.
         """
+        self.frozen_devices = self._find_frozen_devices(dt_util.utcnow())
         phase_w: list[float] = []
         phase_a: tuple[float, ...] = ()
         phase_v: tuple[float, ...] = ()
@@ -606,6 +658,8 @@ class MeasurementInput:
             sensor: str, phase: str, sensors: tuple[str | None, ...]
         ) -> list[tuple[str, float]]:
             """(phase, W) parts of a device: measured per phase, or its total."""
+            if sensor in self.frozen_devices:
+                return []
             if count > 1 and any(sensors):
                 return [
                     (f"l{i + 1}", abs(self._watts(s) or 0.0))
@@ -697,6 +751,8 @@ class MeasurementInput:
         return tuple(values)
 
     def _watts(self, entity_id: str) -> float | None:
+        if entity_id in self.frozen_devices:
+            return None  # frozen: as without a value
         return state_to_watts(self.hass.states.get(entity_id))
 
     def pv_per_source(self) -> list[float | None]:
@@ -762,6 +818,7 @@ class MeasurementInput:
         self.flow, self.missing = self.calculate()
         self.power = self.flow.house_w if self.flow else None
         self._run_spike_filter(when)
+        self._explain_frozen_devices()
         self._explain_availability()
         for listener in list(self._listeners):
             listener(when, self.power)
@@ -791,6 +848,19 @@ class MeasurementInput:
         wh, self.spike_wh_pending = self.spike_wh_pending, 0.0
         return wh
 
+    def _explain_frozen_devices(self) -> None:
+        """Say once that a PV or excluded device's sensor froze, and that it
+        is reported again."""
+        for sensors, key in (
+            (self.frozen_devices - self._told_frozen, "device_stale"),
+            (self._told_frozen - self.frozen_devices, "device_stale_ended"),
+        ):
+            if sensors:
+                self._decisions.async_log(
+                    "measurement", key, sensors=", ".join(sorted(sensors))
+                )
+        self._told_frozen = set(self.frozen_devices)
+
     def _explain_availability(self) -> None:
         """Record why the consumption became unknown, or that it is back.
 
@@ -818,7 +888,7 @@ class MeasurementInput:
                     sensors=", ".join(self.stale),
                     seconds=round(GRID_STALE.total_seconds()),
                 )
-            else:
+            elif not set(self.missing) <= self.frozen_devices:  # else told already
                 self._decisions.async_log(
                     "measurement",
                     "consumption_unavailable",

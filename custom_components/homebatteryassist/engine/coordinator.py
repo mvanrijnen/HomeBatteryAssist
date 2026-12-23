@@ -486,6 +486,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         # whose last prices are in use now because it gives nothing.
         self._last_prices: dict[str, tuple[datetime, list[PricePoint], Any]] = {}
         self.kept_prices: set[str] = set()
+        self._price_gap: datetime | None = None  # told: no price until then
         self._last_pv: tuple[datetime, dict[datetime, float]] | None = None
         # Battery id -> discharged today (kWh), for the cycle limit; set to
         # ``BatteryInput.discharged_today`` at setup.
@@ -794,6 +795,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             for p in prices
             if window.overlaps(p.start, p.end)
         ]
+        self._explain_price_gap(prices, now)
         # Published prices that differ strongly from the estimate the plan
         # used until now: say so (the plan changes noticeably).
         self._explain_price_surprises(
@@ -2211,6 +2213,21 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             end=end,
             hours=round((end - previous).total_seconds() / 3600),
         )
+
+    def _explain_price_gap(self, prices: list[PricePoint], now: datetime) -> None:
+        """Say once that there is no price now, only from a later moment on:
+        until then arbitrage is zero on the meter."""
+        first = min((p.start for p in prices), default=None)
+        if first is None or first <= now + timedelta(minutes=1):
+            self._price_gap = None
+            return
+        if first == self._price_gap or self.plan_mode not in (
+            MODE_ARBITRAGE,
+            MODE_ARBITRAGE_FULL,
+        ):
+            return
+        self._price_gap = first
+        self._decisions.async_log("planning", "price_gap", until=first)
 
     def _explain_window(self, window: PlanningWindow) -> None:
         """Log in the decision log when the limiting factor changes."""

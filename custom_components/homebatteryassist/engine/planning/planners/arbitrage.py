@@ -32,7 +32,9 @@ cheapest plan cycles more on a day, discharging on that day gets an extra cost
 per kWh, raised (bisection) until the day is within the limit. What was
 discharged already today (``discharged_today_wh``) counts too.
 
-Without prices arbitrage is not possible and falls back to zero on the meter.
+Without prices arbitrage is not possible and falls back to zero on the meter;
+when only the first slots have no price (a gap until the first one), just those
+are zero on the meter.
 
 To make your own variant: copy this file (and change the relative imports, see
 ``nom.py``) to ``/config/homebatteryassist/planners/``.
@@ -42,6 +44,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import date
 from typing import ClassVar
 
@@ -510,7 +513,9 @@ def _front_load(data: PlannerInput, powers: _Powers) -> _Powers:
     hour, 96 % at its end, topped up at a dearer quarter). Charging at full
     power first leaves the end of such a run free for that. Same energy per
     run, never more stored than at its end; only slots without a solar
-    surplus (grid charge) and below the peak limit.
+    surplus (grid charge) and below the peak limit. A periodic full charge
+    (``forced``) stays in its own slots: it is for one battery at its own
+    power; moved, the other batteries would get part of it.
     """
     slots = data.slots
     t = 0
@@ -531,15 +536,23 @@ def _front_load(data: PlannerInput, powers: _Powers) -> _Powers:
             end += 1
         if end > t:
             run = range(t, end + 1)
-            energy = sum(powers[k] * slots[k].hours for k in run)  # Wh charged
+            # Per slot what stays there: its part of a full charge.
+            stays = {
+                k: min(powers[k], max(data.forced.get(slots[k].start, 0.0), 0.0))
+                for k in run
+            }
+            # Wh charged besides that.
+            energy = sum((powers[k] - stays[k]) * slots[k].hours for k in run)
             for k in run:
                 room = slots[k].max_charge_w
                 if data.peak_w > 0:
                     room = min(room, max(data.peak_w - slots[k].net_w, 0.0))
                 room = max(room, powers[k])  # never less than planned there
-                power = min(room, energy / slots[k].hours) if energy > 0 else 0.0
-                powers[k] = power
-                energy -= power * slots[k].hours
+                own = (
+                    min(room - stays[k], energy / slots[k].hours) if energy > 0 else 0.0
+                )
+                powers[k] = stays[k] + own
+                energy -= own * slots[k].hours
         t = end + 1
     return powers
 
@@ -617,6 +630,9 @@ class ArbitragePlanner(Planner):
 
     def plan(self, data: PlannerInput) -> PlannerResult:
         battery = data.battery
+        gap = next((i for i, s in enumerate(data.slots) if s.price is not None), 0)
+        if gap and all(s.price is not None for s in data.slots[gap:]):
+            return self._after_gap(data, gap)
         if not data.priced or battery.ceiling_wh - battery.floor_wh <= 0:
             result = follow(data, False)
             result.strategy = "nom" if not data.priced else self.key
@@ -627,6 +643,47 @@ class ArbitragePlanner(Planner):
         powers = _front_load(data, powers)
         return PlannerResult(
             list(powers), strategy=self.key, thresholds=powers.thresholds
+        )
+
+    def _after_gap(self, data: PlannerInput, gap: int) -> PlannerResult:
+        """No price for the first ``gap`` slots: zero on the meter there, and
+        the plan from the first price on with what the batteries have then."""
+        battery = data.battery
+        eff = battery.efficiency
+        head = data.slots[:gap]
+        followed = follow(replace(data, slots=head), False).powers
+        start = data.slots[gap].start
+        day = dt_util.as_local(start).date()
+        same_day = dt_util.as_local(data.now).date() == day
+        discharged = data.discharged_today_wh if same_day else 0.0
+        stored = battery.stored_wh
+        powers: list[float] = []
+        for slot, own in zip(head, followed, strict=True):
+            # A periodic full charge happens anyway.
+            power = max(own, data.forced.get(slot.start, 0.0)) if own >= 0 else own
+            powers.append(power)
+            wh = power * slot.hours
+            stored += wh * eff if wh >= 0 else wh / eff
+            stored -= battery.standby_wh(slot.hours)
+            stored = min(max(stored, 0.0), battery.capacity_wh)
+            if wh < 0 and dt_util.as_local(slot.start).date() == day:
+                discharged -= wh
+        rest = self.plan(
+            replace(
+                data,
+                now=start,
+                slots=data.slots[gap:],
+                battery=replace(battery, stored_wh=stored),
+                previous_w=None,
+                discharged_today_wh=discharged,
+            )
+        )
+        return PlannerResult(
+            [*powers, *rest.powers],
+            strategy=rest.strategy,
+            thresholds=[(None, None)] * gap + rest.thresholds
+            if rest.thresholds is not None
+            else None,
         )
 
     def _within_cycles(self, data: PlannerInput, powers: _Powers) -> _Powers:

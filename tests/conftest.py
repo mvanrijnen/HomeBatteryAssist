@@ -41,5 +41,13 @@ def grid_not_frozen(request):
             "custom_components.homebatteryassist.engine.measure.battery_monitor.POWER_STALE",
             timedelta(days=3650),
         ),
+        patch(
+            "custom_components.homebatteryassist.engine.measure.house_measurement.PV_STALE",
+            timedelta(days=3650),
+        ),
+        patch(
+            "custom_components.homebatteryassist.engine.measure.house_measurement.EXCLUDED_STALE",
+            timedelta(days=3650),
+        ),
     ):
         yield

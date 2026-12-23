@@ -223,7 +223,14 @@ def outlook_split(
     if outlook is None or eff <= 0 or not data.slots:
         return math.inf, rate
     sunny = [s for s in data.slots if s.net_w < 0] or list(data.slots)
-    exports = [s.export_price if s.export_price is not None else s.price for s in sunny]
+    exports = [
+        price
+        for s in sunny
+        if (price := s.export_price if s.export_price is not None else s.price)
+        is not None
+    ]
+    if not exports:
+        return math.inf, rate
     overflow = min(max(sum(exports) / len(exports) / eff, 0.0), rate)
     keep = outlook.night_wh / eff + max(span_wh - outlook.surplus_wh * eff, 0.0)
     return keep, overflow
