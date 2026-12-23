@@ -209,7 +209,9 @@ class ControlTest:
             # retry would otherwise undo this test's command, or this one
             # would run while the battery is under its own control).
             await old.async_release("retry")
-            if old.state.release_pending or old.sending:
+            if (
+                old.state.release_pending and not old.state.release_refused
+            ) or old.sending:
                 self.releasing[battery_id] = old
                 self._decisions.async_log(
                     "battery",

@@ -108,6 +108,7 @@ from .engine.measure.battery_monitor import (
     direct_link,
 )
 from .engine.measure.house_measurement import MeasurementInput, solar_surplus_w
+from .engine.measure.phase_check import check_battery_phases
 from .engine.measure.recorder_check import check_recorder
 from .engine.measure.spike_filters import (
     DEFAULT_SPIKE_FILTER,
@@ -228,6 +229,7 @@ async def async_setup_entry(
     # same stores (HA does not call async_unload_entry for a failed setup).
     history_started = False
     measurements = None
+    simulator = control = control_test = None
     try:
         forecast = ForecastCoordinator(
             hass,
@@ -639,7 +641,6 @@ async def async_setup_entry(
         # setting Control on, and only the batteries marked in their form.
         # Runs next to the simulator on the same targets; releases every
         # battery on unload and when Home Assistant stops.
-        control = None
         if entry.options.get(CONF_CONTROL_ENABLED, False):
             control = ControlLoop(
                 hass,
@@ -869,6 +870,7 @@ async def async_setup_entry(
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         remove_stale(hass, entry)
     except Exception:
+        await _async_stop_control(control, control_test, simulator)
         if measurements is not None:
             measurements.async_stop()
             await measurements.async_stop_meter()
@@ -879,6 +881,8 @@ async def async_setup_entry(
         # delayed write of this instance cannot change rows the retry loaded.
         await async_close_databases(hass)
         raise
+
+    check_battery_phases(hass, batteries.configs, measurements.phases)
 
     # Sensors the recorder leaves out cannot be filled in from its history:
     # a repair issue names them (checked once Home Assistant has started).
@@ -908,6 +912,16 @@ async def async_setup_entry(
     return True
 
 
+async def _async_stop_control(control: Any, control_test: Any, simulator: Any) -> None:
+    """Stop the control, the tests and the simulator (whichever run); every
+    battery goes back to its own control. Safe to call again."""
+    for part in (control, control_test):
+        if part is not None:
+            await part.async_stop_all()
+    if simulator is not None:
+        simulator.async_stop()
+
+
 async def _async_entry_updated(
     hass: HomeAssistant, entry: HomeBatteryAssistConfigEntry
 ) -> None:
@@ -922,6 +936,9 @@ async def async_unload_entry(
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         data = entry.runtime_data
+        # First what commands the batteries, while their connections still
+        # run (HA calls the on_unload callbacks only after this function).
+        await _async_stop_control(data.control, data.control_test, data.simulator)
         data.measurements.async_stop()
         await data.measurements.async_stop_meter()
         await data.batteries.async_stop()

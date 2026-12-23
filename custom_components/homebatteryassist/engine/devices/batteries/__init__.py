@@ -121,6 +121,7 @@ __all__ = [
     "direct_driver",
     "model_for",
     "reader_for",
+    "single_phase_driver",
     "telemetry",
 ]
 
@@ -136,6 +137,13 @@ def reader_for(hass: HomeAssistant, config: BatteryConfig) -> BatteryReader | No
 def direct_driver(key: str) -> type[DirectBatteryDriver] | None:
     """The direct driver class with ``key``, if any."""
     return next((d for d in DIRECT_DRIVERS if d.key == key), None)
+
+
+def single_phase_driver(key: str | None) -> bool:
+    """Whether a direct driver only serves batteries on one phase (their
+    phase must be known: spread over all phases, a phase counts a third)."""
+    cls = direct_driver(key) if key else None
+    return bool(cls and cls.models) and all(m.phases == 1 for m in cls.models)
 
 
 def model_for(model: str | None) -> BatteryModel | None:

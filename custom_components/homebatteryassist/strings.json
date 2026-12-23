@@ -2153,6 +2153,10 @@
     }
   },
   "issues": {
+    "battery_phase_unknown": {
+      "title": "One-phase battery without a phase",
+      "description": "{batteries}: this type is on one phase, but is set to all phases. The phase protection then counts only a third of its power on that phase and can allow too much. Open the battery under HomeBatteryAssist, choose Reconfigure and pick the phase it is connected to."
+    },
     "recorder_excluded_sensors": {
       "title": "Sensors not kept by the recorder",
       "description": "HomeBatteryAssist uses these sensors, but Home Assistant's recorder leaves them out: {sensors}. Their history cannot be imported or used to fill in the past (consumption history, temperatures). Remove them from `recorder: exclude:` in configuration.yaml (or include them), then restart; this message then goes away."

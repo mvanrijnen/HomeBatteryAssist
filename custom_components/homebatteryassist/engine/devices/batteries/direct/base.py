@@ -44,6 +44,11 @@ class DirectReading:
     extra: dict[str, Any] = field(default_factory=dict)  # device specific
 
 
+class ReleaseRefused(RuntimeError):
+    """The battery must not be handed back now (e.g. its backup port is in
+    use): it keeps the last command. Not a broken connection."""
+
+
 class DirectBatteryDriver:
     """A battery read over its own connection. Disabled unless ``enabled``."""
 

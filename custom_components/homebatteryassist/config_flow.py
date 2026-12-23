@@ -295,6 +295,7 @@ from .engine.db_store import (
     database_url,
 )
 from .engine.devices.batteries import DIRECT_DRIVERS as BATTERY_DIRECT_DRIVERS
+from .engine.devices.batteries import single_phase_driver
 from .engine.devices.batteries.recognition import (
     BatteryCandidate,
     find_battery_candidates,
@@ -2483,6 +2484,8 @@ class BatterySubentryFlow(ConfigSubentryFlow):
         """How HomeBatteryAssist reads the battery: its sensors or directly."""
         if user_input is not None:
             self._driver = user_input.get(CONF_DIRECT_DRIVER, DIRECT_NONE)
+            if single_phase_driver(self._driver):
+                self._single_phase = True  # its phase must be chosen
             return await self.async_step_battery()
         current = self._current()
         driver = (
@@ -2539,6 +2542,8 @@ class BatterySubentryFlow(ConfigSubentryFlow):
             or self._suggested_data
             or (dict(current.data) if current else {})
         )
+        if self._single_phase and suggested.get(CONF_PHASE) not in PHASE_IDS:
+            suggested.pop(CONF_PHASE, None)  # "all phases": not for this type
         if direct and ADVANCED not in suggested:
             suggested[ADVANCED] = {
                 CONF_DIRECT_PORT: suggested.get(CONF_DIRECT_PORT, DEFAULT_DIRECT_PORT),

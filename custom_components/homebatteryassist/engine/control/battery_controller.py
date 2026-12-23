@@ -24,7 +24,9 @@ for both:
 - **Limits** of the driver and of the caller are always enforced.
 
 ``decide`` holds all of these rules as a pure function (easy to test);
-``BatteryController`` runs it with a driver and a 1-second tick.
+``BatteryController`` runs it with a driver at every new command. The watchdog
+and the retry of a failed release must not depend on new commands: the control
+loop calls ``async_watch`` every second, on its own timer.
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ from typing import Literal
 
 from homeassistant.util import dt as dt_util
 
-from ..devices.batteries.direct.base import DirectBatteryDriver
+from ..devices.batteries.direct.base import DirectBatteryDriver, ReleaseRefused
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,6 +47,9 @@ DEFAULT_WATCHDOG = timedelta(minutes=2)
 # For every battery: at least this long between new commands (a driver may
 # ask for longer, never shorter). Idle and direction changes are not held back.
 MIN_INTERVAL_S = 5.0
+# A failed release is tried again after 10 s, 30 s, then every minute (a
+# reconnect storm can hang a battery that allows one connection).
+RELEASE_RETRY = tuple(timedelta(seconds=s) for s in (10, 30, 60))
 IDLE_W = 1.0  # below this a command means "idle"
 
 
@@ -64,6 +69,9 @@ class ControlState:
     # A release failed: tried again every tick until it succeeds (a battery
     # must never stay forced while HomeBatteryAssist thinks it is free).
     release_pending: bool = False
+    # ... because the battery must not be handed back now (its backup port is
+    # in use): a new command may still take it over.
+    release_refused: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,6 +153,12 @@ class BatteryController:
         # undone by a release when it returns).
         self.stopped = False
         self.sending = False  # a command is being sent right now
+        self.releasing = False  # a release is being sent right now
+        self._released_try: datetime | None = None  # last try of a release
+        self._tries = 0  # tries again since the release failed
+        # A command went out since the last release that worked: until then
+        # the battery may still follow it.
+        self.commanded = False
 
     async def async_command(
         self, power_w: float | None, now: datetime | None = None
@@ -169,10 +183,18 @@ class BatteryController:
         await self.async_tick(now)
 
     async def async_tick(self, now: datetime | None = None) -> None:
-        """Apply the rules now (called every second while running)."""
+        """Apply the rules now (at every command)."""
         if self.state.release_pending:
-            await self.async_release("retry")
-            return
+            if not (
+                self.state.release_refused
+                and self.state.target_w is not None
+                and self.enabled
+                and not self.stopped
+            ):
+                await self.async_release("retry")
+                return
+            # It could not be handed back, but is to be controlled again.
+            self.state.release_pending = self.state.release_refused = False
         if not self.enabled and not self.state.active:
             return
         now = now or dt_util.utcnow()
@@ -191,7 +213,7 @@ class BatteryController:
         # stop while it is being sent releases (else it would see "not
         # active" and the battery would stay forced).
         self.state.active = True
-        self.sending = True
+        self.sending = self.commanded = True
         try:
             await self.driver.async_set_power(action.power_w)
         except Exception:
@@ -207,22 +229,63 @@ class BatteryController:
             return
         self.state.sent_w, self.state.sent_at = action.power_w, now
 
+    async def async_watch(self, now: datetime | None = None) -> None:
+        """The safety that must work without new commands (called every
+        second): the watchdog, and the retry of a failed release."""
+        now = now or dt_util.utcnow()
+        if self.sending or self.releasing:
+            return
+        if self.state.release_pending:
+            wait = RELEASE_RETRY[min(max(self._tries, 1), len(RELEASE_RETRY)) - 1]
+            if self._released_try is None or now - self._released_try >= wait:
+                self._released_try = now
+                self._tries += 1
+                await self.async_release("retry")
+        elif self.state.active and (
+            self.state.target_at is None or now - self.state.target_at > self.watchdog
+        ):
+            _LOGGER.warning(
+                "%s: no command for %.0f s; releasing",
+                self.driver.name,
+                self.watchdog.total_seconds(),
+            )
+            self._released_try = now
+            await self.async_release("watchdog")
+
+    def forget(self) -> None:
+        """Another controller has the battery now (a test): what was sent
+        before no longer counts and is not ours to release."""
+        self.state = ControlState()
+        self.commanded = False
+
     async def async_release(self, reason: str = "") -> None:
         """Hand control back to the battery (always tried; errors logged)."""
+        again = self.state.release_pending  # told already
+        self.releasing = True
         self.state.sent_w = self.state.sent_at = None
         if reason in ("watchdog", "error", "disabled", "stop", "retry"):
             self.state.target_w = None
         try:
             await self.driver.async_release()
-        except Exception:
+        except Exception as err:
             self.errors += 1
-            _LOGGER.exception("%s: release failed (%s)", self.driver.name, reason)
+            refused = isinstance(err, ReleaseRefused)
+            if again:
+                _LOGGER.debug("%s: release failed again: %s", self.driver.name, err)
+            elif refused:
+                _LOGGER.warning("%s", err)
+            else:
+                _LOGGER.exception("%s: release failed (%s)", self.driver.name, reason)
+            self.state.release_refused = refused
             # Still under control as far as we know: try again next tick.
             self.state.release_pending = True
             self.state.active = True
             return
-        self.state.release_pending = False
-        self.state.active = False
+        finally:
+            self.releasing = False
+        self.state.release_pending = self.state.release_refused = False
+        self.state.active = self.commanded = False
+        self._released_try, self._tries = None, 0
 
     async def async_stop(self) -> None:
         """Stop controlling: release if active (also while a command is

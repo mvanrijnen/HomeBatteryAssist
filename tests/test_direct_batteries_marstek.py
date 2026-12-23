@@ -5,6 +5,9 @@ from __future__ import annotations
 import pytest
 from homeassistant.core import HomeAssistant
 
+from custom_components.homebatteryassist.engine.devices.batteries.direct.base import (
+    ReleaseRefused,
+)
 from custom_components.homebatteryassist.engine.devices.batteries.direct.modbus_driver import (
     blocks,
 )
@@ -409,14 +412,15 @@ async def test_release_writes(hass: HomeAssistant, no_wait: list[float]) -> None
 
 async def test_release_with_backup_load(hass: HomeAssistant) -> None:
     """Backup on (41200 = 0) with load on the backup port, or unknown: the
-    battery is left alone."""
+    battery is left alone, and the caller knows."""
     for registers in (
         {41200: 0, 32302: 120},
         {41200: 0},  # load unknown
         {},  # backup function unknown
     ):
         driver = driver_with(MarstekVenusEV3Modbus, hass, registers)
-        await driver.async_release()
+        with pytest.raises(ReleaseRefused):
+            await driver.async_release()
         assert driver.client.writes == []
     driver = driver_with(MarstekVenusEV2Modbus, hass, {41200: 0, 32302: 0, 32303: 30})
     await driver.async_release()

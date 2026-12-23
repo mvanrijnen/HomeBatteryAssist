@@ -175,9 +175,9 @@ HomeBatteryAssist stuurt batterijen alleen aan als je dat aanzet (instelling *Be
 
 - een **hoofdschakelaar**, standaard uit: zolang die uit staat wordt er niets verstuurd; alleen de regellus en de testbesturing zetten hem aan, en alleen als jij die hebt aangezet;
 - **altijd vrijgeven**: de regie gaat terug naar de eigen logica van de batterij bij stoppen, herladen, herstarten en elke fout;
-- een **watchdog**: komt er 2 minuten geen nieuw commando, dan wordt de regie vrijgegeven;
+- een **watchdog** op een eigen timer (elke seconde, los van de regelrondes): komt er 2 minuten geen nieuw commando, dan wordt de regie vrijgegeven;
 - **verversen** van het laatste commando voor batterijen die anders uit externe aansturing vallen;
-- **afremmen**: minstens 5 s tussen commando's voor elke batterij (een driver kan om langer vragen) en een dode band (naar rust gaan wordt nooit tegengehouden; richtingwisselingen worden ook afgeremd); een ongeldig vermogen (NaN) geeft vrij; een mislukte vrijgave wordt elke tik opnieuw geprobeerd tot die lukt;
+- **afremmen**: minstens 5 s tussen commando's voor elke batterij (een driver kan om langer vragen) en een dode band (naar rust gaan wordt nooit tegengehouden; richtingwisselingen worden ook afgeremd); een ongeldig vermogen (NaN) geeft vrij; een mislukte vrijgave wordt opnieuw geprobeerd (na 10 s, 30 s en daarna elke minuut) tot die lukt, ook terwijl de besturing van de batterij pauzeert (*Waarom* meldt het één keer: `control_release_failed`); een batterij die nu niet teruggegeven mag worden (een Marstek met haar noodstroomaansluiting in gebruik) telt als niet vrijgegeven;
 - **rust = vrijgeven** voor batterijen waarbij 0 W geen rust is (bijv. een Huawei-omvormer blijft dan PV begrenzen);
 - de **grenzen** van het apparaat en van de aanroeper worden altijd afgedwongen.
 

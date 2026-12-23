@@ -26,6 +26,7 @@ battery's sensors), ``command()`` / ``telemetry()`` the rest.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -43,6 +44,7 @@ _LOGGER = logging.getLogger(__name__)
 LINKS_KEY = DIRECT_LINKS_KEY  # hass.data: battery id -> link
 POLL = timedelta(seconds=5)
 STALE = timedelta(seconds=30)
+STOP_WAIT = 15.0  # s to wait at a stop for a reading that is under way
 BACKOFF = (5.0, 15.0, 30.0, 60.0)  # s after 1, 2, 3, 4+ failures in a row
 
 STATE_CONNECTING = "connecting"
@@ -77,6 +79,10 @@ class DirectLink:
         self.commanded_w: float | None = None
         self._open = False
         self._busy = False
+        self._stopped = False  # no reading, retry or command any more
+        self._idle = asyncio.Event()  # no reading under way
+        self._idle.set()
+        self._open_lock = asyncio.Lock()  # one connection, never two at once
         self._unsub_poll: CALLBACK_TYPE | None = None
         self._unsub_retry: CALLBACK_TYPE | None = None
         self._retry_at: datetime | None = None
@@ -86,18 +92,25 @@ class DirectLink:
     async def async_start(self) -> None:
         """Start reading (the first read now, then every ``POLL``)."""
         self.hass.data.setdefault(LINKS_KEY, {})[self.battery_id] = self
+        self._stopped = False
         self.state = STATE_CONNECTING
         self._unsub_poll = async_track_time_interval(self.hass, self._async_poll, POLL)
         await self._async_poll(dt_util.utcnow())
 
     async def async_stop(self) -> None:
-        """Stop: release the battery if it was controlled, then disconnect."""
+        """Stop: let a reading under way end, release the battery if it was
+        controlled, then disconnect. Nothing connects again afterwards."""
+        self._stopped = True
         if self._unsub_poll is not None:
             self._unsub_poll()
             self._unsub_poll = None
         if self._unsub_retry is not None:
             self._unsub_retry()
             self._unsub_retry = None
+        try:
+            await asyncio.wait_for(self._idle.wait(), STOP_WAIT)
+        except TimeoutError:
+            _LOGGER.warning("%s: the last reading did not end in time", self.name)
         if self.controlled:
             try:
                 await self.async_release()
@@ -141,13 +154,16 @@ class DirectLink:
         return self.reading.power_w
 
     async def _async_poll(self, now: datetime) -> None:
-        if self._busy or (self._retry_at is not None and now < self._retry_at):
+        if (
+            self._stopped
+            or self._busy
+            or (self._retry_at is not None and now < self._retry_at)
+        ):
             return
         self._busy = True
+        self._idle.clear()
         try:
-            if not self._open:
-                await self.driver.async_open()
-                self._open = True
+            await self._async_open()
             reading = await self.driver.async_read()
         except Exception as err:
             await self._failed(now, err)
@@ -160,9 +176,15 @@ class DirectLink:
             self.state = STATE_CONNECTED
         finally:
             self._busy = False
-        self._tell(now)
+            if self._stopped:
+                await self._async_close()  # it may have connected after the stop
+            self._idle.set()
+        if not self._stopped:
+            self._tell(now)
 
     async def _failed(self, now: datetime, err: Exception) -> None:
+        if self._stopped:
+            return  # stopping: no retry
         self.failures += 1
         self.error = str(err) or type(err).__name__
         self.state = STATE_ERROR
@@ -176,6 +198,8 @@ class DirectLink:
                 delay,
             )
         await self._async_close()
+        if self._stopped:
+            return
         # Poll again right when the back-off ends (not up to POLL later).
         if self._unsub_retry is not None:
             self._unsub_retry()
@@ -184,6 +208,18 @@ class DirectLink:
     async def _async_retry(self, now: datetime) -> None:
         self._unsub_retry = None
         await self._async_poll(now)
+
+    async def _async_open(self) -> None:
+        """Connect unless connected (a reading and a command may both ask)."""
+        async with self._open_lock:
+            if not self._open:
+                await self.driver.async_open()
+                self._open = True
+
+    def _lost(self) -> bool:
+        """Whether the driver's connection is gone."""
+        client = getattr(self.driver, "client", None)
+        return client is not None and not getattr(client, "connected", True)
 
     async def _async_close(self) -> None:
         if self._open:
@@ -205,26 +241,38 @@ class DirectLink:
 
     async def async_set_power(self, power_w: float) -> None:
         """Charge (+) / discharge (-) at ``power_w`` through the driver."""
-        if not self._open:
-            await self.driver.async_open()
-            self._open = True
+        if self._stopped:
+            raise RuntimeError(f"{self.name}: direct connection is stopped")
+        await self._async_open()
+        if self._stopped:
+            raise RuntimeError(f"{self.name}: direct connection is stopped")
         self.controlled = True
         self.commanded_w = power_w
-        await self.driver.async_set_power(power_w)
+        try:
+            await self.driver.async_set_power(power_w)
+        except Exception:
+            if self._lost():
+                await self._async_close()  # the next use opens it properly
+            raise
 
     async def async_release(self) -> None:
         """Hand the battery back to its own control (the driver may close the
-        connection; the next poll opens it again)."""
-        if not self._open:
-            await self.driver.async_open()
-            self._open = True
-        await self.driver.async_release()
+        connection; the next poll opens it again). Raises when the battery
+        was not handed back: it is still ``controlled`` then."""
+        if self._stopped and not self.controlled:
+            return  # released already: do not connect again
+        await self._async_open()
+        try:
+            await self.driver.async_release()
+        except Exception:
+            if self._lost():
+                await self._async_close()
+            raise
         self.controlled = False
         self.commanded_w = None
         # A driver that closes on release (single client slot freed):
         # reopen on the next poll.
-        client = getattr(self.driver, "client", None)
-        if client is not None and not getattr(client, "connected", True):
+        if self._lost():
             self._open = False
 
     # -- for the status sensor --------------------------------------------

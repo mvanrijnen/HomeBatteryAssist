@@ -30,13 +30,15 @@ On stop (unload, Home Assistant stopping) every battery is released.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant
+from homeassistant.helpers.event import async_track_time_interval
 
 from ..devices.batteries import reader_for
 from ..devices.batteries.response import BatteryResponse
@@ -78,6 +80,10 @@ REAL_NOM = PdSettings(kp=0.5, kd=0.0, max_step_w=1000.0, hysteresis_w=100.0)
 OSCILLATION_FLIPS = 4
 OSCILLATION_WINDOW = timedelta(minutes=1)
 OSCILLATION_PAUSE = timedelta(minutes=10)
+WATCH = timedelta(seconds=1)  # watchdog and release retries, own timer
+STOP_WAIT = 15.0  # s to wait at a stop for a command that is being sent
+STOP_RETRIES = 2  # a failed release at a stop is tried again so many times
+STOP_RETRY_DELAY = 1.0  # s between those
 FLIP_W = 100.0  # a command at least this big counts for its direction
 
 
@@ -125,6 +131,9 @@ class ControlLoop(VirtualBatterySimulator):
         self.sent: dict[str, float | None] = {}  # last power asked (None: held)
         self._failed: set[str] = set()
         self._busy = False
+        self._send_task: asyncio.Task[None] | None = None
+        self._unsub_watch: CALLBACK_TYPE | None = None
+        self._stuck: set[str] = set()  # could not be handed back (told)
         # Zero on the meter as an integrating controller on the meter alone:
         # never "direct" from the battery's measured power (a real battery's
         # reading lags; steering on it turned the direction every round).
@@ -282,7 +291,7 @@ class ControlLoop(VirtualBatterySimulator):
             send[config.id] = (None if hold else command, hold)
         if not self._busy:
             self._busy = True
-            self.hass.async_create_task(self._async_send(now, send))
+            self._send_task = self.hass.async_create_task(self._async_send(now, send))
         return powers, commands
 
     def _watch_direction(self, now: datetime, total_w: float) -> None:
@@ -309,7 +318,7 @@ class ControlLoop(VirtualBatterySimulator):
             self._direction = 0
             self._pd.reset()
             self._commands = {}
-        if self._tests is not None and battery_id in getattr(self._tests, "runs", {}):
+        if self._testing(battery_id):
             return HOLD_TEST
         check = (
             self._monitor.checks.get(battery_id) if self._monitor is not None else None
@@ -322,6 +331,36 @@ class ControlLoop(VirtualBatterySimulator):
         if state.soc is None or state.power_w is None:
             return HOLD_UNKNOWN
         return None
+
+    def _testing(self, battery_id: str) -> bool:
+        """Whether a test has the battery (also while it is handed back)."""
+        return any(
+            battery_id in getattr(self._tests, name, {})
+            for name in ("runs", "releasing")
+        )
+
+    async def _async_watch(self, now: datetime) -> None:
+        """Every second, apart from the rounds: release a battery without a
+        fresh command (the rounds stopped or fail) and try a failed release
+        again, also while the battery is held."""
+        for battery_id, controller in list(self.controllers.items()):
+            if self._testing(battery_id) or self.holding.get(battery_id) == HOLD_TEST:
+                continue
+            await controller.async_watch(now)
+            self._tell_stuck(battery_id, controller)
+
+    def _tell_stuck(self, battery_id: str, controller: BatteryController) -> None:
+        """Why: a battery that could not be handed back (once; not one that
+        had no command, e.g. not reachable yet after a start)."""
+        if not controller.state.release_pending:
+            self._stuck.discard(battery_id)
+        elif controller.commanded and battery_id not in self._stuck:
+            self._stuck.add(battery_id)
+            name = next(
+                (c.name for c in self._batteries.configs if c.id == battery_id),
+                battery_id,
+            )
+            self._decisions.async_log("battery", "control_release_failed", name=name)
 
     async def _async_send(
         self, now: datetime, send: dict[str, tuple[float | None, str | None]]
@@ -336,7 +375,9 @@ class ControlLoop(VirtualBatterySimulator):
                 if hold is not None:
                     if was != hold:
                         self.holding[battery_id] = hold
-                        if hold != HOLD_TEST:  # a test is not ours to release
+                        if hold == HOLD_TEST:  # not ours to release
+                            controller.forget()
+                        else:
                             await controller.async_release(hold)
                         self._decisions.async_log(
                             "battery",
@@ -368,6 +409,9 @@ class ControlLoop(VirtualBatterySimulator):
         if not self.controllers:
             return
         super().async_start()
+        self._unsub_watch = async_track_time_interval(
+            self.hass, self._async_watch, WATCH
+        )
         self._decisions.async_log(
             "battery",
             "control_started",
@@ -376,13 +420,30 @@ class ControlLoop(VirtualBatterySimulator):
         )
 
     async def async_stop_all(self, _event: Any = None) -> None:
-        """Stop and hand every battery back to its own control."""
+        """Stop and hand every battery back to its own control. Its direct
+        connection must still run then: stop this first."""
         super().async_stop()
-        for battery_id, controller in self.controllers.items():
+        if self._unsub_watch is not None:
+            self._unsub_watch()
+            self._unsub_watch = None
+        for controller in self.controllers.values():
+            controller.stopped = True  # no new command
+        if self._send_task is not None and not self._send_task.done():
+            await asyncio.wait({self._send_task}, timeout=STOP_WAIT)
+        for battery_id, controller in list(self.controllers.items()):
             if self.holding.get(battery_id) == HOLD_TEST:
                 continue  # the test hands it back itself
             try:
                 await controller.async_stop()
+                for _ in range(STOP_RETRIES):
+                    if (
+                        not controller.state.release_pending
+                        or controller.state.release_refused
+                    ):
+                        break
+                    await asyncio.sleep(STOP_RETRY_DELAY)
+                    await controller.async_release("retry")
+                self._tell_stuck(battery_id, controller)
             except Exception:
                 _LOGGER.exception("Releasing %s failed", battery_id)
         if self.controllers:

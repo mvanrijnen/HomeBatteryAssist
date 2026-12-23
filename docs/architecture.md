@@ -175,9 +175,9 @@ HomeBatteryAssist controls batteries only when you switch it on (setting *Contro
 
 - a **master switch**, off by default: nothing is sent while it is off; only the control loop and the test control turn it on, and only when you switched them on;
 - **always release** control to the battery's own logic on stop, reload, restart and every error;
-- a **watchdog**: without a new command for 2 minutes, control is released;
+- a **watchdog** on its own timer (every second, apart from the control rounds): without a new command for 2 minutes, control is released;
 - **refresh** the last command for batteries that drop out of external control otherwise;
-- **throttle**: at least 5 s between commands for every battery (a driver may ask for longer) and a deadband (going idle is never held back; direction changes are throttled too); a NaN power releases; a failed release is retried every tick until it succeeds;
+- **throttle**: at least 5 s between commands for every battery (a driver may ask for longer) and a deadband (going idle is never held back; direction changes are throttled too); a NaN power releases; a failed release is tried again (after 10 s, 30 s, then every minute) until it succeeds, also while the battery is held (*Why* `control_release_failed` tells it once); a battery that must not be handed back now (a Marstek with its backup port in use) counts as not released;
 - **idle = release** for batteries where 0 W is not idle (e.g. a Huawei inverter keeps limiting PV);
 - the **limits** of the device and of the caller are always enforced.
 

@@ -78,7 +78,7 @@ from typing import Any, ClassVar
 
 from ...transports.modbus_tcp import ModbusError, decode
 from ..base import BatteryCommand
-from ..direct.base import DirectBatteryDriver, DirectReading
+from ..direct.base import DirectBatteryDriver, DirectReading, ReleaseRefused
 from ..direct.modbus_driver import ModbusBatteryDriver, Point, blocks
 from .venus_a import MarstekVenusA
 from .venus_d import MarstekVenusD
@@ -358,6 +358,9 @@ class MarstekVenusModbus(ModbusBatteryDriver):
         backup port carries more than 50 W (or either is unknown). Otherwise:
         standby (discharge 0, charge 0, force mode none, 50 ms apart), RS485
         control off (0x55BB), wait 0.1 s, close (frees the single slot).
+        Left alone = ``ReleaseRefused``: the battery keeps its last command
+        and the caller must know. A lost connection is an error too, so the
+        release is tried again.
 
         Hazard: switching RS485 control off hands the battery to its own
         logic, and a v3 can then export to the grid by itself. Never write
@@ -367,10 +370,9 @@ class MarstekVenusModbus(ModbusBatteryDriver):
         self.require_enabled()
         async with self._lock:
             if not await self._release_allowed():
-                _LOGGER.warning(
-                    "%s: backup port in use or unknown; not released", self.name
+                raise ReleaseRefused(
+                    f"{self.name}: backup port in use or unknown; not released"
                 )
-                return
             for register in (SET_DISCHARGE, SET_CHARGE, FORCE_MODE):
                 await self.client.write_register(register, 0)
                 await _wait(RELEASE_STEP)
@@ -379,7 +381,9 @@ class MarstekVenusModbus(ModbusBatteryDriver):
         await self.async_close()
 
     async def _release_allowed(self) -> bool:
-        """Whether the backup function and backup-port load allow a release."""
+        """Whether the backup function and backup-port load allow a release
+        (a register the battery refuses: unknown, so no; a lost connection
+        raises)."""
         self.require_enabled()
         off_grid = self.point("off_grid_power_w")
         try:
@@ -387,7 +391,9 @@ class MarstekVenusModbus(ModbusBatteryDriver):
             if backup != 0:
                 return True  # backup function off
             words = await self.client.read_holding(off_grid.address, off_grid.size)
-        except ModbusError:
+        except ModbusError as err:
+            if not _is_exception(err):
+                raise
             return False
         load = decode(words, off_grid.kind)
         return abs(load) <= BACKUP_LOAD_LIMIT_W
