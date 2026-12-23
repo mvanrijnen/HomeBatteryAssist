@@ -77,6 +77,8 @@ Settings with DynTarNL:
 
   The prices are fixed, so they count as published for the whole planning horizon; time no rule covers has no price (the plans end there). The export price follows the export settings.
 
+**A source that drops out for a while** (its integration reloads, the internet is down): the last prices it gave stay in use, as far as they reach and for at most 24 hours, so the plan goes on. The same holds for the PV forecast.
+
 ### Price extension {#price-extension}
 
 Optional: a second source that reaches further ahead, used **after** the last price of the price source and always counted as estimated (EpexPredictor, stroomprijsprognose.nl, or another driver). A source with market prices only is first brought to the level of your import prices (calibrated against the overlap).

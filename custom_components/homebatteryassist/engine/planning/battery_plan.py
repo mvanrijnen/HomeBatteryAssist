@@ -442,6 +442,7 @@ def plan_batteries(
     outlook: Outlook | None = None,
     held: Iterable[str] = (),
     previous: BatteryPlan | None = None,
+    discharged_today_kwh: float = 0.0,
 ) -> BatteryPlan | None:
     """Plan the batteries with ``planner`` (default: the built-in planner of
     ``mode``) over the consumption slots, checked by ``finalise``; None
@@ -450,6 +451,7 @@ def plan_batteries(
     ``export_prices``: what exported energy earns per period; where it is not
     known, the import price x ``export_factor``. ``previous``: the plan of
     this mode from the cycle before (``PlannerInput.previous_w``).
+    ``discharged_today_kwh``: by the batteries together, for the cycle limit.
     """
     prices = sorted(prices, key=lambda p: p.start)
     export_prices = sorted(export_prices, key=lambda p: p.start)
@@ -474,6 +476,7 @@ def plan_batteries(
         outlook=outlook,
         held=held,
         previous=previous,
+        discharged_today_kwh=discharged_today_kwh,
     )
     if data is None:
         return None
@@ -503,6 +506,7 @@ def planner_input(
     outlook: Outlook | None = None,
     held: Iterable[str] = (),
     previous: BatteryPlan | None = None,
+    discharged_today_kwh: float = 0.0,
 ) -> PlannerInput | None:
     """What a planner gets; None without batteries or slots."""
     states = list(states)
@@ -649,6 +653,7 @@ def planner_input(
         dict(phase_rooms or {}),
         outlook,
         _previous_w(previous, slots[0].start),
+        max(discharged_today_kwh, 0.0) * 1000,
     )
 
 

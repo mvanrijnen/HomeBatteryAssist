@@ -20,7 +20,10 @@ after a full charge, or it moves a steady part of it in the right direction
 charged at about 1600 W and 800 W instead of 2500 W on cold nights) — *Why*
 says so with the reason, and it is not a problem: no alarm, no notification,
 and the control loop keeps the battery (it does not hand it back to its own
-control, which discharged it meanwhile). Otherwise it is a problem: *Why*
+control, which discharged it meanwhile). When the explanation goes away it is
+a problem only once it lasts ``start_after`` without one; a command the other
+way ends an explained event (the battery needs time to turn around). Otherwise
+it is a problem: *Why*
 ``battery_not_following`` (notification kind ``battery_command``), the
 battery's problem sensor on, and ``_ended`` once it follows again.
 """
@@ -120,6 +123,7 @@ class _Event:
     seen: datetime
     reason: str | None  # explainable now (None = a problem)
     problem: bool  # was a problem (told so: ended is told too)
+    charging: bool  # the direction of the command
 
 
 class CommandCheck:
@@ -137,13 +141,14 @@ class CommandCheck:
         self.command: BatteryCommand | None = None
         self.actual_w: float | None = None
         self._since: datetime | None = None  # not following since (before start)
+        self._unexplained: datetime | None = None  # ... without an explanation
         self._quiet: datetime | None = None  # following again since (in event)
 
     def restart(self) -> None:
         """Start over for a new command (e.g. a new test): an earlier
         command that was not followed says nothing about this one."""
         self.event = None
-        self._since = None
+        self._since = self._unexplained = None
         self._quiet = None
 
     @property
@@ -197,24 +202,51 @@ class CommandCheck:
             and not follows(command.power_w, actual_w, max_w)
         )
         if not failing:
-            self._since = None
+            self._since = self._unexplained = None
             return self._maybe_end(when)
         assert command is not None and actual_w is not None
         reason = reason_for(command, soc, config, temperature_c, actual_w)
         self._quiet = None
+        if reason is not None:
+            self._unexplained = None
+        elif self._unexplained is None:
+            self._unexplained = when
+        # Without an explanation for long enough: only then a problem.
+        lasting = (
+            self._unexplained is not None
+            and when - self._unexplained >= self.start_after
+        )
+        charging = command.power_w > 0
+        if (
+            self.event is not None
+            and not self.event.problem
+            and self.event.charging != charging
+        ):
+            # The command turned around: what explained the other direction
+            # (full, cold, ...) says nothing about this one.
+            self.event = None
+            self._since = when
         if self.event is not None:
             self.event.seen = when
-            self.event.reason = reason
-            if reason is None and not self.event.problem:
+            self.event.charging = charging
+            if reason is not None:
+                self.event.reason = reason
+            elif self.event.reason is not None and lasting:
                 # It was explainable, now it is not.
-                self.event.problem = True
-                return self._told("battery_not_following", command, actual_w, config)
+                self.event.reason = None
+                if not self.event.problem:
+                    self.event.problem = True
+                    self.event.start = self._unexplained or when
+                    return self._told(
+                        "battery_not_following", command, actual_w, config
+                    )
             return None
         if self._since is None:
             self._since = when
-        if when - self._since < self.start_after:
+        if when - self._since < self.start_after or (reason is None and not lasting):
             return None
-        self.event = _Event(self._since, when, reason, reason is None)
+        start = self._since if reason is not None else self._unexplained or when
+        self.event = _Event(start, when, reason, reason is None, charging)
         self._since = None
         if reason is None:
             return self._told("battery_not_following", command, actual_w, config)

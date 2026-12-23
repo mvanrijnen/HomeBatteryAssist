@@ -264,6 +264,9 @@ RETRY_INTERVAL = timedelta(minutes=1)
 # Right after a start other integrations may not deliver yet: "no prices" /
 # "no PV" is only told when it lasts longer than this.
 STARTUP_GRACE = timedelta(minutes=5)
+# A source that gives nothing for a while (its integration reloads, the
+# internet is down): what it gave last stays in use this long.
+KEEP_FOR = timedelta(hours=24)
 
 
 @dataclass(slots=True)
@@ -479,6 +482,14 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             else None
         )
         self.pv_partial = False  # a chosen PV source gave no data
+        # What each price source gave last (when, prices, unit), and those
+        # whose last prices are in use now because it gives nothing.
+        self._last_prices: dict[str, tuple[datetime, list[PricePoint], Any]] = {}
+        self.kept_prices: set[str] = set()
+        self._last_pv: tuple[datetime, dict[datetime, float]] | None = None
+        # Battery id -> discharged today (kWh), for the cycle limit; set to
+        # ``BatteryInput.discharged_today`` at setup.
+        self.discharged_today: Callable[[str, datetime], float] = lambda _id, _now: 0.0
         self._member_limits: dict = {}
         self._planned_at: dict[str, datetime] = {}  # when each mode was planned
         self._temperature_key: tuple | None = None  # (day, zones) fitted
@@ -758,9 +769,10 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         self._explain_corrections(now)
 
         # 5 (inputs). Remember the raw predictions of prices and PV.
-        accuracy.record(
-            "price", [(p.start, p.end, p.price) for p in prices if p.estimated], now
-        )
+        if not self.kept_prices & {"import", "extension"}:
+            accuracy.record(
+                "price", [(p.start, p.end, p.price) for p in prices if p.estimated], now
+            )
         if not self.pv_partial:
             accuracy.record(
                 "pv",
@@ -945,6 +957,9 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             held = self.held_batteries() if self.held_batteries else set()
         except Exception:  # only a starting point for the plans
             held = set()
+        discharged = sum(
+            self.discharged_today(s.config.id, now) for s in states if s.soc is not None
+        )
         for mode in (*PLAN_MODES, *self.planners):
             planner = self.planners.get(mode) or BUILTIN.get(mode)
             lap(None)
@@ -998,6 +1013,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
                         forced=forced,
                         forced_by=forced_by,
                         previous=prev,
+                        discharged_today_kwh=discharged,
                     )
                 )
             except Exception:  # an own planner module may fail in any way
@@ -1606,6 +1622,11 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         return list(dict.fromkeys(entities))
 
     async def _async_read_market(self, now: datetime) -> list[PricePoint]:
+        """Bare market prices (the last known while their source gives
+        nothing)."""
+        return self._keep("market", await self._async_market_now(now), now)[0]
+
+    async def _async_market_now(self, now: datetime) -> list[PricePoint]:
         """Bare market prices of the price source (driver with a market
         role), else the export prices when those are the bare market price."""
         driver, _source = split_key(self.price_source)
@@ -1678,6 +1699,32 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             return PriceData([])
         return PriceData(*per_kwh(data.points, data.unit, self.hass.config.currency))
 
+    def _keep(
+        self, key: str, points: list[PricePoint], now: datetime, unit: Any = None
+    ) -> tuple[list[PricePoint], Any]:
+        """The upcoming prices of a source; while it gives none, what it gave
+        last (published prices do not change), at most ``KEEP_FOR``."""
+        coming = [p for p in points if p.end > now]
+        if coming:
+            self._last_prices[key] = (now, coming, unit)
+            if key in self.kept_prices:
+                self.kept_prices.discard(key)
+                _LOGGER.info("Prices (%s) are there again", key)
+            return coming, unit
+        at, last, last_unit = self._last_prices.get(key, (now, [], None))
+        last = [p for p in last if p.end > now]
+        if not last or now - at > KEEP_FOR:
+            self.kept_prices.discard(key)
+            return [], unit
+        if key not in self.kept_prices:
+            self.kept_prices.add(key)
+            _LOGGER.warning(
+                "No prices (%s) now: the last ones, up to %s, stay in use",
+                key,
+                last[-1].end,
+            )
+        return last, last_unit
+
     async def _async_read_prices(
         self, now: datetime
     ) -> tuple[list[PricePoint], str | None]:
@@ -1694,6 +1741,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             )
         else:
             return [], None
+        prices, unit = self._keep("import", prices, now, unit)
         if self.price_extension != PRICE_EXTENSION_NONE:
             # A longer forecast after the source's own prices; always estimated.
             # A market-only forecast is first put on the level of the real prices.
@@ -1710,10 +1758,16 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
                 if market_only
                 else [replace(p, estimated=True) for p in extra.points]
             )
+            points, _unit = self._keep("extension", points, now)
             prices = merge_price_forecasts([prices, points])
         return [p for p in prices if p.end > now], unit
 
     async def _async_read_export_prices(self, now: datetime) -> list[PricePoint]:
+        """What exported energy earns (the last known while its source gives
+        nothing)."""
+        return self._keep("export", await self._async_export_prices_now(now), now)[0]
+
+    async def _async_export_prices_now(self, now: datetime) -> list[PricePoint]:
         """What exported energy earns, from the export price sensor(s) or the
         price driver; empty means the import price x the export factor."""
         driver, _source = split_key(self.price_source)
@@ -1764,8 +1818,16 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         forecast = await async_read_pv_forecasts(
             self.hass, self.pv_entries, self.pv_sources, missing
         )
+        if not missing:
+            self._last_pv = (now, forecast)
+        elif self._last_pv is not None and now - self._last_pv[0] <= KEEP_FOR:
+            # A source gives nothing now: the last complete forecast is
+            # better than none, or than a sum without one of the roofs.
+            last = {h: wh for h, wh in self._last_pv[1].items() if h + PV_PERIOD > now}
+            forecast = last or forecast
         # A source without data (e.g. its integration retrying): the sum is
-        # too low; it is not learned from (it would inflate the correction).
+        # too low or an earlier one; it is not learned from (it would inflate
+        # the correction).
         self.pv_partial = bool(missing) and bool(forecast)
         if missing:
             _LOGGER.warning("PV forecast without data from: %s", ", ".join(missing))

@@ -160,6 +160,9 @@ class PlannerInput:
     # pays (arbitrage: ``STICK_MARGIN``), so the plan does not flip between
     # cycles on a price right at a threshold.
     previous_w: float | None = None
+    # What the batteries discharged already today (local day), together: it
+    # counts for ``max_cycles_per_day``.
+    discharged_today_wh: float = 0.0
     priced: bool = field(init=False)
 
     def __post_init__(self) -> None:

@@ -135,9 +135,50 @@ def test_explained_then_a_problem() -> None:
     check = CommandCheck(100, timedelta(minutes=2))
     _run(check, T0, 3, BatteryCommand(1000, hysteresis=True), 98, 0.0)
     later = T0 + timedelta(minutes=3, seconds=15)
-    told = _run(check, later, 1, BatteryCommand(1000), 90, 0.0)
+    # The explanation is gone: a problem once that lasts, not at once.
+    assert _run(check, later, 1.75, BatteryCommand(1000), 90, 0.0) == []
+    assert not check.problem
+    told = _run(check, later + timedelta(minutes=2), 0, BatteryCommand(1000), 90, 0.0)
     assert [key for key, _ in told] == ["battery_not_following"]
+    assert told[0][1]["since"] == later
     assert check.problem
+
+
+def test_turning_around_after_an_explained_event() -> None:
+    """Full while told to charge, then told to discharge: the battery gets
+    its time to react, no problem at the first look."""
+    check = CommandCheck(100, timedelta(minutes=2))
+    _run(check, T0, 3, BatteryCommand(1000), 100, 0.0)
+    assert check.event is not None
+    later = T0 + timedelta(minutes=3, seconds=15)
+    assert check.update(later, BatteryCommand(-1000), 100, 0.0, CONFIG) is None
+    assert check.event is None and not check.problem
+    # Not reacting at all is still told, after the usual time.
+    told = _run(check, later, 2, BatteryCommand(-1000), 100, 0.0)
+    assert [key for key, _ in told] == ["battery_not_following"]
+    assert told[0][1]["since"] == later
+
+
+def test_turning_around_just_before_it_was_told() -> None:
+    """The explained time before the turn does not count for a problem."""
+    check = CommandCheck(100, timedelta(minutes=2))
+    assert _run(check, T0, 1.75, BatteryCommand(1000), 100, 0.0) == []
+    later = T0 + timedelta(minutes=2)
+    assert _run(check, later, 1.75, BatteryCommand(-1000), 100, 0.0) == []
+    assert not check.problem
+
+
+def test_stuck_battery_with_turning_commands() -> None:
+    """A battery that does nothing at all is found, also when the command
+    keeps turning around."""
+    check = CommandCheck(100, timedelta(minutes=2))
+    told = []
+    for i in range(12):
+        command = BatteryCommand(1000 if i % 4 < 2 else -1000)
+        when = T0 + timedelta(seconds=15 * i)
+        if result := check.update(when, command, 50, 0.0, CONFIG):
+            told.append(result[0])
+    assert told == ["battery_not_following"]
 
 
 def test_messages_and_notification_kind() -> None:

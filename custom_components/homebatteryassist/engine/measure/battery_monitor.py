@@ -1115,6 +1115,16 @@ class BatteryInput:
         own counters."""
         return today_energy(self.stats[battery_id])
 
+    def discharged_today(self, battery_id: str, now: datetime) -> float:
+        """Discharged energy (kWh) since local midnight; 0 when nothing was
+        counted yet today."""
+        stats = self.stats.get(battery_id)
+        days = (stats or {}).get("days") or []
+        if not days or days[-1]["date"] != dt_util.as_local(now).date().isoformat():
+            return 0.0  # the last day start is of an earlier day
+        energy = today_energy(stats)
+        return max(energy[1], 0.0) if energy else 0.0
+
     def efficiency(self, battery_id: str) -> MeasuredEfficiency | None:
         """Measured round-trip efficiency of a real battery, if known yet."""
         state = self.states[battery_id]

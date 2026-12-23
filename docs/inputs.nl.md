@@ -77,6 +77,8 @@ Instellingen met DynTarNL:
 
   De prijzen liggen vast, dus ze tellen als gepubliceerd voor de hele planningshorizon; tijd die geen regel dekt heeft geen prijs (de plannen eindigen daar). De terugleverprijs volgt de terugleverinstellingen.
 
+**Een bron die even wegvalt** (de integratie herlaadt, geen internet): de laatste prijzen blijven in gebruik, zo ver als ze reiken en hoogstens 24 uur, zodat het plan doorloopt. Hetzelfde geldt voor de PV-voorspelling.
+
 ### Prijsverlenging {#price-extension}
 
 Optioneel: een tweede bron die verder vooruit reikt, gebruikt **na** de laatste prijs van de prijsbron en altijd als geschat geteld (EpexPredictor, stroomprijsprognose.nl, of een andere driver). Een bron met alleen marktprijzen wordt eerst op het niveau van je afnameprijzen gebracht (gekalibreerd op de overlap).

@@ -17,6 +17,7 @@ from typing import Any
 from homeassistant.const import (
     CONF_NAME,
     EVENT_HOMEASSISTANT_STOP,
+    STATE_UNAVAILABLE,
     Platform,
 )
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
@@ -355,6 +356,7 @@ async def async_setup_entry(
             return None
 
         batteries.expected_until = _expected_until
+        forecast.discharged_today = batteries.discharged_today
         try:
             await forecast.async_config_entry_first_refresh()
         except Exception:
@@ -372,6 +374,9 @@ async def async_setup_entry(
             # New day-ahead prices arrive as a state/attribute update of the sensor.
             @callback
             def _price_updated(event: Event[EventStateChangedData]) -> None:
+                state = event.data["new_state"]
+                if state is None or state.state == STATE_UNAVAILABLE:
+                    return  # no news: the last prices stay in use
                 hass.async_create_task(forecast.async_request_refresh())
 
             entry.async_on_unload(

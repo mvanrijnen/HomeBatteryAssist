@@ -28,8 +28,9 @@ cost, so energy is kept for expected peaks; below the peak reserve
 not there when the sun comes up (``reserve_due``), the missing energy costs
 ``RESERVE_PENALTY`` per kWh, so it is charged from the grid at the cheapest
 moment before. ``max_cycles_per_day``: when the
-cheapest plan cycles more, discharging gets an extra cost per kWh, raised
-(bisection) until every day is within the limit.
+cheapest plan cycles more on a day, discharging on that day gets an extra cost
+per kWh, raised (bisection) until the day is within the limit. What was
+discharged already today (``discharged_today_wh``) counts too.
 
 Without prices arbitrage is not possible and falls back to zero on the meter.
 
@@ -40,6 +41,7 @@ To make your own variant: copy this file (and change the relative imports, see
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from datetime import date
 from typing import ClassVar
 
@@ -60,6 +62,9 @@ from .zero_on_meter import follow
 
 SOC_STEPS = 100  # resolution of the stored energy (1 % of the usable range)
 CYCLE_SEARCH_STEPS = 6  # bisection steps for the cycle limit
+CYCLE_SLACK = 0.01  # cycles a day may go over the limit (the plan has steps)
+FIRST_PENALTY = 0.5  # extra cost per kWh the search starts with ...
+MAX_PENALTY = 8.0  # ... and ends at
 PEAK_PENALTY = 5.0  # extra cost per kWh imported above the peak limit
 RESERVE_PENALTY = 5.0  # per kWh of night reserve missing when the sun comes up
 MIN_GAIN_PER_KWH = 0.01  # a cycle must bring at least this per kWh discharged
@@ -85,6 +90,8 @@ class _Powers(list[float]):
 
 
 def _cycles_per_day(data: PlannerInput, powers: list[float]) -> dict[date, float]:
+    """Full cycles the plan itself makes per local day (the slot of now
+    counts with the time left)."""
     days: dict[date, float] = {}
     for slot, power in zip(data.slots, powers, strict=False):
         if power < 0:
@@ -94,11 +101,15 @@ def _cycles_per_day(data: PlannerInput, powers: list[float]) -> dict[date, float
     return {d: kwh / capacity for d, kwh in days.items()} if capacity else {}
 
 
-def _optimise(data: PlannerInput, allow_export: bool, penalty: float = 0.0) -> _Powers:
+def _optimise(
+    data: PlannerInput,
+    allow_export: bool,
+    penalties: Mapping[date, float] | None = None,
+) -> _Powers:
     """Dynamic programming over the stored energy (backward), then forward.
 
-    ``penalty``: extra cost per kWh discharged, only to steer the choices
-    (cycle limit). Also gives per slot the price thresholds (``thresholds``):
+    ``penalties``: extra cost per kWh discharged on a local day, only to
+    steer the choices (cycle limit). Also gives per slot the price thresholds (``thresholds``):
     what a kWh in the batteries is worth after the slot (the change of the
     cost of the rest of the plan with a little more or less stored), turned
     into the price above which using them pays and below which charging
@@ -111,7 +122,12 @@ def _optimise(data: PlannerInput, allow_export: bool, penalty: float = 0.0) -> _
     slots = data.slots
     # Per kWh discharged, steering only: the user's minimum margin on top of
     # a built-in floor, so a cycle that brings next to nothing is not done.
-    extra = penalty + rules.min_margin + MIN_GAIN_PER_KWH
+    extras = [
+        (penalties.get(dt_util.as_local(s.start).date(), 0.0) if penalties else 0.0)
+        + rules.min_margin
+        + MIN_GAIN_PER_KWH
+        for s in slots
+    ]
     step = span / SOC_STEPS
     levels = SOC_STEPS + 1
     count = len(slots)
@@ -209,6 +225,7 @@ def _optimise(data: PlannerInput, allow_export: bool, penalty: float = 0.0) -> _
         slot = slots[t]
         hours, net, price = slot.hours, slot.net_w, slot.price
         margin = slot.price_margin
+        extra = extras[t]
         previous_w = data.previous_w if t == 0 else None
 
         def stick(
@@ -473,7 +490,7 @@ def _optimise(data: PlannerInput, allow_export: bool, penalty: float = 0.0) -> _
                 (stored + drift[t] - battery.floor_wh) / step if step > 0 else 0.0,
                 step,
                 eff,
-                data.cycle_cost + extra + slot.price_margin,
+                data.cycle_cost + extras[t] + slot.price_margin,
                 data.cycle_cost + slot.price_margin,
                 sane,
             )
@@ -590,8 +607,8 @@ WARM_SEARCH_STEPS = 3  # bisection steps when starting near the last penalty
 class ArbitragePlanner(Planner):
     """Cost-optimal for own use (no battery energy to the grid)."""
 
-    # The last cycle limit penalty per planner key (a warm start).
-    _penalty: ClassVar[dict[str, float]] = {}
+    # The last cycle limit penalties per planner key and day (a warm start).
+    _penalty: ClassVar[dict[str, dict[date, float]]] = {}
 
     key = "arbitrage"
     verified = True
@@ -605,55 +622,81 @@ class ArbitragePlanner(Planner):
             result.strategy = "nom" if not data.priced else self.key
             return result
         powers = _optimise(data, self.allow_export)
-        limit = data.max_cycles_per_day
-
-        def within(candidate: list[float]) -> bool:
-            return (
-                max(_cycles_per_day(data, candidate).values(), default=0.0)
-                <= limit + 0.01
-            )
-
-        if limit > 0 and not within(powers):
-            # Extra cost per kWh discharged that keeps the cycles within the
-            # limit. It hardly changes from one cycle to the next: the search
-            # starts around the last one (a few runs instead of a dozen).
-            last = self._penalty.get(self.key)
-            steps = CYCLE_SEARCH_STEPS
-            if last:
-                low, high = last * 0.7, last * 1.3
-                best = _optimise(data, self.allow_export, high)
-                if within(best):
-                    candidate = _optimise(data, self.allow_export, low)
-                    if within(candidate):
-                        low, high, best = 0.0, low, candidate  # lower than before
-                    else:
-                        steps = WARM_SEARCH_STEPS
-                else:
-                    low, high = high, high * 2
-                    best = _optimise(data, self.allow_export, high)
-                    while not within(best) and high < 8:
-                        low, high = high, high * 2
-                        best = _optimise(data, self.allow_export, high)
-                    steps = WARM_SEARCH_STEPS
-            else:
-                low, high = 0.0, 0.5
-                best = _optimise(data, self.allow_export, high)
-                while not within(best) and high < 8:
-                    low, high = high, high * 2
-                    best = _optimise(data, self.allow_export, high)
-            for _ in range(steps):
-                middle = (low + high) / 2
-                candidate = _optimise(data, self.allow_export, middle)
-                if within(candidate):
-                    high, best = middle, candidate
-                else:
-                    low = middle
-            self._penalty[self.key] = high
-            powers = best
+        if data.max_cycles_per_day > 0:
+            powers = self._within_cycles(data, powers)
         powers = _front_load(data, powers)
         return PlannerResult(
             list(powers), strategy=self.key, thresholds=powers.thresholds
         )
+
+    def _within_cycles(self, data: PlannerInput, powers: _Powers) -> _Powers:
+        """The cheapest plan that keeps every day within the cycle limit
+        (``powers``: the plan without it).
+
+        Every day over it gets its own extra cost per kWh discharged, so a
+        day whose cycles are used up does not hold back the next one. All
+        days are searched together: a run of the plan per step.
+        """
+        limit = data.max_cycles_per_day + CYCLE_SLACK
+        today = dt_util.as_local(data.now).date()
+        capacity = data.battery.capacity_wh
+        used = data.discharged_today_wh / capacity if capacity > 0 else 0.0
+        left = max(limit - used, 0.0)  # today
+
+        def over(candidate: list[float]) -> set[date]:
+            return {
+                day
+                for day, cycles in _cycles_per_day(data, candidate).items()
+                if cycles > (left if day == today else limit) + 1e-6
+            }
+
+        def run(penalties: Mapping[date, float]) -> tuple[_Powers, set[date]]:
+            found = _optimise(data, self.allow_export, penalties)
+            return found, over(found)
+
+        days = over(powers)
+        if not days:
+            return powers
+        # The extra cost hardly changes from one plan to the next: the search
+        # starts around the last one (a few runs instead of a dozen).
+        last = self._penalty.get(self.key, {})
+        high = {
+            d: min(last[d] * 1.3, MAX_PENALTY) if last.get(d) else FIRST_PENALTY
+            for d in days
+        }
+        if left <= 0 and today in high:
+            high[today] = MAX_PENALTY  # nothing left: no search needed
+        low = dict.fromkeys(high, 0.0)
+        best, bad = run(high)
+        while any(high.get(d, 0.0) < MAX_PENALTY for d in bad):
+            for day in bad:
+                low[day] = high.get(day, 0.0)
+                high[day] = min(max(low[day] * 2, FIRST_PENALTY), MAX_PENALTY)
+            best, bad = run(high)
+        best_bad = bad
+        if left <= 0 and today in high:
+            low[today] = MAX_PENALTY
+        warm = [d for d in high if last.get(d) and not low[d]]
+        if warm:
+            trial = {**high, **{d: last[d] * 0.7 for d in warm}}
+            _, bad = run(trial)
+            for day in warm:
+                (low if day in bad else high)[day] = trial[day]
+        steps = WARM_SEARCH_STEPS if all(low.values()) else CYCLE_SEARCH_STEPS
+        if all(high[d] - low[d] < 1e-9 for d in high):
+            steps = 0
+        for _ in range(steps):
+            middle = {d: (low[d] + high[d]) / 2 for d in high}
+            _, bad = run(middle)
+            for day, penalty in middle.items():
+                (low if day in bad else high)[day] = penalty
+        self._penalty[self.key] = dict(high)
+        if steps or warm:
+            # Every day was searched on its own: check them together.
+            found, bad = run(high)
+            if bad <= best_bad:
+                return found
+        return best
 
 
 class ArbitrageFullPlanner(ArbitragePlanner):
