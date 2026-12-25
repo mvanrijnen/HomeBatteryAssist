@@ -33,7 +33,11 @@ degrees at that day of the week and hour)`` (the same for cooling). The
 the week (Monday .. Sunday, no working days / weekend split) and hour, recent
 days counting more (``HALF_LIFE``, as the weekday/hour profile), from the same
 outdoor temperature the forecast is compared with (``temp_c``). So only the
-*difference* with recent weather is added. The room temperature is a
+*difference* with recent weather is added. In milder weather than usual the
+devices measured apart (zones, ``heating_w``) go down in proportion instead:
+half the degrees is half of what they usually use at that hour (without
+``base_w``). The slope is a daily average, more than they use at a quiet hour
+(at night), so it would take off more than there is. The room temperature is a
 setting, not a pattern: recent days count more (``ROOM_HALF_LIFE``: a lower
 thermostat shows within days). It is learned per hour either for working days
 together and the weekend (five times the measurements of one weekday) or per
@@ -102,6 +106,9 @@ class TemperatureModel:
     # Heating devices measured apart: what they use regardless of the
     # weather (standby, hot water), W; part of ``demand``.
     base_w: float = 0.0
+    # What those devices usually use per (weekday, hour) / hour, W; empty
+    # for the whole house (its heating part is not known).
+    usual_power: Mapping[Any, float] = field(default_factory=dict)
 
     @property
     def active(self) -> bool:
@@ -158,7 +165,20 @@ class TemperatureModel:
             usual_cool = _usual(self.usual_cooling, weekday, hour, 0.0)
         heat = heating_degrees(temp_c, base) - usual_heat
         cool = cooling_degrees(temp_c) - usual_cool
-        return self.heat_w_per_deg * heat + self.cool_w_per_deg * cool
+        heat_w, cool_w = self.heat_w_per_deg * heat, self.cool_w_per_deg * cool
+        if not self.usual_power or (heat_w >= 0 and cool_w >= 0):
+            return heat_w + cool_w
+        # Milder than usual: in proportion to what is used at this hour.
+        usual_w = _usual(self.usual_power, weekday, hour, 0.0)
+        weather_w = max(usual_w - self.base_w, 0.0)
+        heat_part = self.heat_w_per_deg * usual_heat
+        cool_part = self.cool_w_per_deg * usual_cool
+        per_part = weather_w / (heat_part + cool_part)
+        if heat_w < 0:
+            heat_w *= per_part
+        if cool_w < 0:
+            cool_w *= per_part
+        return heat_w + cool_w
 
     def demand(self, start: datetime, temp_c: float | None) -> float | None:
         """The heating/cooling power (W) to expect in that slot itself, not
@@ -426,12 +446,14 @@ def fit_temperature(
             sum(d[0] - heat * d[1] - cool * d[2] for d in chosen) / n if n else 0.0,
             0.0,
         )
-    usual_heat, usual_cool = _Means(), _Means()
+    usual_heat, usual_cool, usual_power = _Means(), _Means(), _Means()
     for row in rows:
         weight = recency(row)
         degrees = heating_degrees(row.reference, room(row) - gain)
         usual_heat.add(row.weekday, row.hour, degrees, weight)
         usual_cool.add(row.weekday, row.hour, cooling_degrees(row.reference), weight)
+        if target != "avg_w":
+            usual_power.add(row.weekday, row.hour, row.value, weight)
     return TemperatureModel(
         round(heat, 1),
         round(cool, 1),
@@ -443,6 +465,7 @@ def fit_temperature(
         usual_indoor,
         name,
         round(base_w, 1),
+        usual_power.result(),
     )
 
 
