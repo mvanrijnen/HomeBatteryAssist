@@ -85,7 +85,7 @@ What returning power earns.
 
 | Field | Explanation |
 |---|---|
-| **Export price** | What energy returned to the grid earns. Import price x factor (below), the bare market price (EPEX, from the selected sensors, or from market attributes of the price sensor), or the export price: from the price source when it has one (DynTarNL: the market price minus the supplier's purchase fee), otherwise from the selected sensors. Where these do not reach, import price x factor is used. |
+| **Export price** | What energy returned to the grid earns. Import price x factor (below), the bare market price (EPEX, without VAT and without the supplier's fee, from the selected sensors, or from market attributes of the price sensor), or the export price: from the price source when it has one (DynTarNL: from 2027 its sell price, the bare market price minus the supplier's sales fee; recommended on a dynamic contract), otherwise from the selected sensors. Where these do not reach, import price x factor is used. |
 | **Export price sensors** | One or more sensors with prices (state and/or price list attributes), e.g. a market price sensor for today/tomorrow plus a forecast sensor for the days after. For overlapping periods the first sensor wins. |
 | **Export compensation** | Used with 'Import price x factor', and wherever the export price sensors give no price. All calculations assume no net metering (ends in the Netherlands on 1 January 2027): export earns only this compensation. Default 0.25 (a quarter of the import price); 1.0 equals net metering. |
 

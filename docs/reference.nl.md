@@ -85,7 +85,7 @@ Wat teruggeleverde stroom oplevert.
 
 | Veld | Uitleg |
 |---|---|
-| **Terugleverprijs** | Wat stroom die je teruglevert oplevert: de inkoopprijs x factor (hieronder), de kale marktprijs (EPEX, uit de gekozen sensoren of uit marktprijs-attributen van de prijssensor), of de terugleverprijs: van de prijsbron als die er een heeft (DynTarNL: de marktprijs min de inkoopvergoeding van je leverancier), anders uit de gekozen sensoren. Waar die niet reiken, geldt inkoopprijs x factor. |
+| **Terugleverprijs** | Wat stroom die je teruglevert oplevert: de inkoopprijs x factor (hieronder), de kale marktprijs (EPEX, zonder btw en zonder vergoeding van de leverancier, uit de gekozen sensoren of uit marktprijs-attributen van de prijssensor), of de terugleverprijs: van de prijsbron als die er een heeft (DynTarNL: vanaf 2027 de verkoopprijs, de kale marktprijs min de verkoopvergoeding van je leverancier; aanbevolen op een dynamisch contract), anders uit de gekozen sensoren. Waar die niet reiken, geldt inkoopprijs x factor. |
 | **Terugleverprijs-sensoren** | Eén of meer sensoren met prijzen (status en/of prijslijst in attributen), bijv. een marktprijssensor voor vandaag/morgen plus een voorspellingssensor voor de dagen daarna. Bij overlap wint de eerste sensor. |
 | **Vergoeding teruglevering** | Bij 'Inkoopprijs x factor', en overal waar de terugleverprijs-sensoren geen prijs geven. De berekeningen gaan uit van geen saldering (in Nederland afgeschaft per 1 januari 2027): teruglevering levert alleen deze vergoeding op. Standaard 0,25 (een kwart van de inkoopprijs); 1,0 staat gelijk aan salderen. |
 

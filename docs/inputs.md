@@ -89,7 +89,7 @@ Optional: a second source that reaches further ahead, used **after** the last pr
 What exported energy earns. **No net metering** is assumed (it ends in the Netherlands on 1 January 2027): an exported kWh earns only the export price. The setting *Export price* has three choices:
 
 - **Export price from the price source or sensor(s)**: without *Export price sensors* from the price source when it has an export price (DynTarNL: the sell price from 2027, market − purchase fee before; recommended on a dynamic contract); with them from those sensors (for overlapping periods the first sensor wins).
-- **Bare market price (EPEX)** (default): from the price source, or from the selected sensors. Without VAT and without your supplier's fee, so on a dynamic contract a little higher than what you really get.
+- **Bare market price (EPEX)** (default when the price source has no export price of its own): from the price source, or from the selected sensors. Without VAT and without your supplier's fee, so on a dynamic contract a little higher than what you really get.
 - **Import price x factor** (factor *Export compensation*, default 0.25; 1.0 = net metering). The factor is also used wherever the chosen source gives no price.
 
 ## PV forecast {#pv-forecast}

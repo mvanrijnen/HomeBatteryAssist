@@ -89,7 +89,7 @@ Optioneel: een tweede bron die verder vooruit reikt, gebruikt **na** de laatste 
 Wat teruggeleverde energie oplevert. Er wordt uitgegaan van **geen salderen** (dat stopt in Nederland op 1 januari 2027): een teruggeleverde kWh levert alleen de terugleverprijs op. De instelling *Terugleverprijs* heeft drie keuzes:
 
 - **Terugleverprijs van de prijsbron of sensor(en)**: zonder *terugleverprijs-sensoren* van de prijsbron als die een terugleverprijs heeft (DynTarNL: vanaf 2027 de verkoopprijs, daarvoor markt − inkoopvergoeding; aanbevolen op een dynamisch contract); met die sensoren van die sensoren (bij overlappende perioden wint de eerste).
-- **Kale marktprijs (EPEX)** (standaard): van de prijsbron, of van de gekozen sensoren. Zonder btw en zonder vergoeding van je leverancier, dus op een dynamisch contract iets hoger dan wat je echt krijgt.
+- **Kale marktprijs (EPEX)** (standaard als de prijsbron geen eigen terugleverprijs heeft): van de prijsbron, of van de gekozen sensoren. Zonder btw en zonder vergoeding van je leverancier, dus op een dynamisch contract iets hoger dan wat je echt krijgt.
 - **Inkoopprijs x factor** (factor *Vergoeding teruglevering*, standaard 0,25; 1,0 = salderen). De factor geldt ook waar de gekozen bron geen prijs geeft.
 
 ## PV-voorspelling {#pv-forecast}

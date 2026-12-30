@@ -45,7 +45,7 @@ Home Assistant 2025.6 or newer is required.
 
 ### Prices (recommended for the Netherlands)
 
-For dynamic energy prices HomeBatteryAssist reads a price integration you already have. Tested with **DynTarNL** ([mvanrijnen/ha-dyntarNL](https://github.com/mvanrijnen/ha-dyntarNL)): Dutch dynamic tariffs including the price forecast for the coming days, and from DynTarNL 1.2.0 also the export price (published and forecast; older versions: market price minus the purchase fee). Other sources (Nord Pool, EnergyZero, easyEnergy, …) work too — see [Inputs](docs/inputs.md#prices) for what is read and which settings to choose.
+For dynamic energy prices HomeBatteryAssist reads a price integration you already have. Tested with **DynTarNL** ([mvanrijnen/ha-dyntarNL](https://github.com/mvanrijnen/ha-dyntarNL)): Dutch dynamic tariffs including the price forecast for the coming days, and the export price: from DynTarNL 1.3.0 its sell price, from 1 January 2027 the bare market price minus the supplier's sales fee (published and forecast). Other sources (Nord Pool, EnergyZero, easyEnergy, …) work too — see [Inputs](docs/inputs.md#prices) for what is read and which settings to choose.
 
 ## Configuration
 

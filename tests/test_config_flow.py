@@ -805,3 +805,34 @@ async def test_heavy_connection_is_confirmed_apart(hass: HomeAssistant) -> None:
         result["flow_id"], {"confirm": True}
     )
     assert result["step_id"] == "sensors"
+
+
+async def test_export_mode_default_follows_the_price_source(hass) -> None:
+    """A price source with its own export price (e.g. DynTarNL) makes that the
+    offered export price; otherwise the bare market price."""
+    from unittest.mock import patch
+
+    from custom_components.homebatteryassist import config_flow
+    from custom_components.homebatteryassist.engine.sources.prices.base import (
+        ROLE_EXPORT,
+        ROLE_IMPORT,
+        ROLE_MARKET,
+        PriceSource,
+    )
+
+    with_export = PriceSource(
+        "dyntarnl", "a", "A", frozenset({ROLE_IMPORT, ROLE_MARKET, ROLE_EXPORT}), 7
+    )
+    without = PriceSource("nordpool", "b", "B", frozenset({ROLE_IMPORT}), 2)
+    with patch.object(config_flow, "find_sources", return_value=[with_export, without]):
+        assert config_flow._default_export_mode(hass, {}) == "sensor"
+        assert (
+            config_flow._default_export_mode(hass, {"price_source": without.key})
+            == "market"
+        )
+        assert (
+            config_flow._default_export_mode(hass, {"price_source": with_export.key})
+            == "sensor"
+        )
+    with patch.object(config_flow, "find_sources", return_value=[without]):
+        assert config_flow._default_export_mode(hass, {}) == "market"

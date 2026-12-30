@@ -244,6 +244,7 @@ from .const import (
     DIRECT_NONE,
     DOMAIN,
     EXPORT_MODES,
+    EXPORT_SENSOR,
     FORECAST_INTERVAL_OPTIONS,
     HEAVY_CONNECTION_A,
     HISTORY_INTERVAL_OPTIONS,
@@ -337,7 +338,7 @@ from .engine.measure.spike_filters import (
 from .engine.planning.battery_plan import DEFAULT_PLAN_MODE, PLAN_MODES
 from .engine.planning.planners import async_load_user_planners
 from .engine.planning.time_slots import ACTION_CHARGE, ACTIONS, WEEKDAYS
-from .engine.sources.prices import find_sources, get_driver
+from .engine.sources.prices import ROLE_EXPORT, find_sources, get_driver
 from .engine.sources.prices.block_tariff import (
     CONF_PRICE_BLOCKS,
     BlockError,
@@ -470,6 +471,21 @@ def untested(verified: bool, dutch: bool) -> str:
 def _own_label(module: Any, key: str, dutch: bool) -> str:
     """Label of an own module: its name, and "not tested" until it says so."""
     return f"{module.name or key}{untested(getattr(module, 'verified', False), dutch)}"
+
+
+def _default_export_mode(hass: HomeAssistant, current: Mapping[str, Any]) -> str:
+    """The export price choice offered when none is stored yet: the price
+    source's own export price when it has one (DynTarNL: the sell price, from
+    2027 the bare market price without VAT minus the sales fee), else the bare
+    market price. Before a price source is chosen: when any source found
+    offers an export price."""
+    chosen = current.get(CONF_PRICE_SOURCE)
+    sources = [
+        s for s in find_sources(hass) if chosen in (None, s.key) and not s.forecast_only
+    ]
+    if any(ROLE_EXPORT in s.roles for s in sources):
+        return EXPORT_SENSOR
+    return DEFAULT_EXPORT_MODE
 
 
 def _price_source_selector(
@@ -1169,7 +1185,7 @@ async def _flat_settings_schema(
         ),
         vol.Required(
             CONF_EXPORT_MODE,
-            default=current.get(CONF_EXPORT_MODE, DEFAULT_EXPORT_MODE),
+            default=current.get(CONF_EXPORT_MODE, _default_export_mode(hass, current)),
         ): SelectSelector(
             SelectSelectorConfig(
                 options=list(EXPORT_MODES),
