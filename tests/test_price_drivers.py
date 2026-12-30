@@ -73,6 +73,7 @@ async def test_dyntarnl_driver(hass: HomeAssistant) -> None:
             {
                 "prices": [[ms + i * hour, 0.10] for i in range(48)],
                 "purchase_fee": 0.025,
+                "vat_percentage": 25,
             },
         ),
     ):
@@ -92,9 +93,11 @@ async def test_dyntarnl_driver(hass: HomeAssistant) -> None:
     data = await driver.async_read(hass, source_id, ROLE_IMPORT)
     assert len(data.points) == 49 and data.points[-1].estimated
     assert data.unit == "€/kWh"
+    # Market: without DynTarNL's VAT (25 % here), as the other drivers give it.
     market = await driver.async_read(hass, source_id, ROLE_MARKET)
-    assert [p.price for p in market.points[-2:]] == [0.10, 0.20]
-    # Export: the market price minus the purchase fee (Essent).
+    assert [p.price for p in market.points[-2:]] == [0.08, 0.16]
+    assert dyntarnl_module.vat_percentage(None) == 21.0
+    # Export (previous route): the market price incl. VAT minus the purchase fee.
     export = await driver.async_read(hass, source_id, ROLE_EXPORT)
     assert [p.price for p in export.points[-2:]] == [0.075, 0.175]
     assert set(driver.watch(hass, source_id)) == {"sensor.forecast", "sensor.market"}

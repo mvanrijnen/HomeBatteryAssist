@@ -49,17 +49,18 @@ Units are converted to the main currency per kWh (ct/kWh, EUR/MWh, öre/kWh, …
 | DynTarNL sensor (unique id ends with) | Attribute | Used as |
 |---|---|---|
 | `_electricity_forecast_total_avg_24h` | `prices` (`[time, all-in price, "p"/"f"]`: published, then forecast) | **import** |
-| | `forecast_market` | market (forecast part) |
+| | `forecast_market` | market (forecast part; incl. VAT, used without it) |
 | | `forecast_export` (DynTarNL ≥ 1.2.0, forecasts on) | export (forecast part) |
-| `_electricity_market_market_current` | `prices` (published market prices) | **market** |
-| | `purchase_fee` | export on DynTarNL < 1.2.0 (market − fee) |
-| `_electricity_feedin_compensation_now` (DynTarNL ≥ 1.2.0) | `prices` (published export prices, can be negative) | **export** |
+| `_electricity_market_market_current` | `prices` (published market prices, incl. VAT; used without it, by `vat_percentage`) | **market** |
+| | `purchase_fee` | export up to 2026 on DynTarNL < 1.2.0 (market − fee) |
+| `_electricity_feedin_compensation_now` (DynTarNL ≥ 1.2.0) | `prices` (published export prices, can be negative) | export up to 2026 |
+| `_electricity_sell_table` (DynTarNL ≥ 1.3.0) | `rows` (sell price per slot, published and forecast, can be negative) | **export** from 2027 |
 
 Settings with DynTarNL:
 
 1. **Price source**: *DynTarNL: ⟨your entry⟩*.
 2. **Tariff**: *As the price source and export settings give them*. DynTarNL's import prices are already all-in, so another tariff would count the costs twice.
-3. **Export price**: *Export price from the price source or sensor(s)*, without export price sensors. That is the market price minus your supplier's purchase fee, the same as your contract pays. Use DynTarNL ≥ 1.2.0 with its forecasts on, so the export price reaches as far as the import price.
+3. **Export price**: *Export price from the price source or sensor(s)*, without export price sensors. From 1 January 2027 that is DynTarNL's sell price: the bare market price without VAT minus your supplier's sales fee, the same as your contract pays. Use DynTarNL ≥ 1.3.0 with its forecasts on and fill in the sales fee there; a slot without a sell price counts at the import price x *Export compensation*. Up to 2026 (net metering, which HomeBatteryAssist does not count on) it is the market price minus the purchase fee, as before. Without the sell table (older DynTarNL) that calculation is also used from 2027, with a warning in the log: it is too high then.
 4. **Extra price forecast**: not needed; DynTarNL already reaches about 7 days ahead.
 5. **Planning horizon** (1–7 days): the plans never reach further than the prices.
 
@@ -87,8 +88,8 @@ Optional: a second source that reaches further ahead, used **after** the last pr
 
 What exported energy earns. **No net metering** is assumed (it ends in the Netherlands on 1 January 2027): an exported kWh earns only the export price. The setting *Export price* has three choices:
 
-- **Export price from the price source or sensor(s)**: without *Export price sensors* from the price source when it has an export price (DynTarNL: market − purchase fee; recommended on a dynamic contract); with them from those sensors (for overlapping periods the first sensor wins).
-- **Bare market price (EPEX)** (default): from the price source, or from the selected sensors.
+- **Export price from the price source or sensor(s)**: without *Export price sensors* from the price source when it has an export price (DynTarNL: the sell price from 2027, market − purchase fee before; recommended on a dynamic contract); with them from those sensors (for overlapping periods the first sensor wins).
+- **Bare market price (EPEX)** (default): from the price source, or from the selected sensors. Without VAT and without your supplier's fee, so on a dynamic contract a little higher than what you really get.
 - **Import price x factor** (factor *Export compensation*, default 0.25; 1.0 = net metering). The factor is also used wherever the chosen source gives no price.
 
 ## PV forecast {#pv-forecast}

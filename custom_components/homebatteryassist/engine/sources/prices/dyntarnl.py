@@ -27,6 +27,12 @@ others (recognised by the end of their unique id):
 Roles: ``import`` (all-in), ``market`` (bare, published + forecast) and
 ``export``: what exported energy earns on a dynamic contract.
 
+Market: DynTarNL's market prices (``prices`` of the market sensor,
+``forecast_market``) include VAT; the ``market`` role gives them without it
+(divided by 1 + ``vat_percentage`` of the market sensor, 21 % when it is
+missing), as every other price driver does, so a tariff that adds VAT does
+not add it twice and the export price *bare market price* is bare.
+
 Export: with net metering (in the Netherlands up to 31-12-2026) DynTarNL's
 sell price equals the import price; such rows are recognised by
 ``tax_ex > 0``. HomeBatteryAssist never counts on net metering, so up to the
@@ -74,6 +80,7 @@ FORECAST_SUFFIX = "_electricity_forecast_total_avg_24h"
 MARKET_SUFFIX = "_electricity_market_market_current"
 EXPORT_SUFFIX = "_electricity_feedin_compensation_now"
 SELL_TABLE_SUFFIX = "_electricity_sell_table"
+DEFAULT_VAT = 21.0  # % (the Netherlands), when the market sensor does not say
 # Net metering ends in the Netherlands (used only when the table cannot tell).
 NETTING_ENDS = datetime(2027, 1, 1, tzinfo=ZoneInfo("Europe/Amsterdam"))
 
@@ -142,7 +149,7 @@ class DynTarNLDriver(PriceDriver):
                 if unit is None and table is not None:
                     unit = table.attributes.get("unit")
                 return PriceData(combined, unit)
-            return PriceData(points, unit)
+            return PriceData(_without_vat(points, vat_percentage(market)), unit)
         return PriceData(parse_price_forecast(forecast, ("prices",)), unit)
 
     def _warn_previous(self, source: str, points: list[PricePoint]) -> None:
@@ -177,6 +184,20 @@ def purchase_fee(state) -> float:
     except (TypeError, ValueError):
         return 0.0
     return fee if 0.0 <= fee < 1.0 else 0.0
+
+
+def vat_percentage(state) -> float:
+    """The VAT DynTarNL adds to the market price (``DEFAULT_VAT`` when unknown
+    or nonsense)."""
+    try:
+        vat = float(state.attributes.get("vat_percentage")) if state else None
+    except (TypeError, ValueError):
+        vat = None
+    return vat if vat is not None and 0.0 <= vat < 100.0 else DEFAULT_VAT
+
+
+def _without_vat(points: list[PricePoint], vat: float) -> list[PricePoint]:
+    return [replace(p, price=round(p.price / (1 + vat / 100), 6)) for p in points]
 
 
 def _minus_fee(points: list[PricePoint], fee: float) -> list[PricePoint]:

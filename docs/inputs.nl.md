@@ -49,17 +49,18 @@ Eenheden worden omgerekend naar de hoofdvaluta per kWh (ct/kWh, EUR/MWh, öre/kW
 | DynTarNL-sensor (unique id eindigt op) | Attribuut | Gebruikt als |
 |---|---|---|
 | `_electricity_forecast_total_avg_24h` | `prices` (`[tijd, all-in prijs, "p"/"f"]`: gepubliceerd, dan voorspeld) | **afname** |
-| | `forecast_market` | markt (voorspeld deel) |
+| | `forecast_market` | markt (voorspeld deel; incl. btw, gebruikt zonder) |
 | | `forecast_export` (DynTarNL ≥ 1.2.0, voorspellingen aan) | teruglevering (voorspeld deel) |
-| `_electricity_market_market_current` | `prices` (gepubliceerde marktprijzen) | **markt** |
-| | `purchase_fee` | teruglevering bij DynTarNL < 1.2.0 (markt − inkoopvergoeding) |
-| `_electricity_feedin_compensation_now` (DynTarNL ≥ 1.2.0) | `prices` (gepubliceerde terugleverprijzen, kunnen negatief zijn) | **teruglevering** |
+| `_electricity_market_market_current` | `prices` (gepubliceerde marktprijzen, incl. btw; gebruikt zonder, via `vat_percentage`) | **markt** |
+| | `purchase_fee` | teruglevering t/m 2026 bij DynTarNL < 1.2.0 (markt − inkoopvergoeding) |
+| `_electricity_feedin_compensation_now` (DynTarNL ≥ 1.2.0) | `prices` (gepubliceerde terugleverprijzen, kunnen negatief zijn) | teruglevering t/m 2026 |
+| `_electricity_sell_table` (DynTarNL ≥ 1.3.0) | `rows` (verkoopprijs per slot, gepubliceerd en voorspeld, kan negatief zijn) | **teruglevering** vanaf 2027 |
 
 Instellingen met DynTarNL:
 
 1. **Prijsbron**: *DynTarNL: ⟨jouw item⟩*.
 2. **Tarief**: *Zoals de prijsbron en de terugleverinstellingen ze geven*. De afnameprijzen van DynTarNL zijn al all-in, dus een ander tarief zou de kosten dubbel tellen.
-3. **Terugleverprijs**: *Terugleverprijs van de prijsbron of sensor(en)*, zonder terugleverprijs-sensoren. Dat is de marktprijs min de inkoopvergoeding van je leverancier, gelijk aan wat je contract betaalt. Gebruik DynTarNL ≥ 1.2.0 met de voorspellingen aan, zodat de terugleverprijs even ver reikt als de afnameprijs.
+3. **Terugleverprijs**: *Terugleverprijs van de prijsbron of sensor(en)*, zonder terugleverprijs-sensoren. Vanaf 1 januari 2027 is dat de verkoopprijs van DynTarNL: de kale marktprijs zonder btw min de verkoopvergoeding van je leverancier, gelijk aan wat je contract betaalt. Gebruik DynTarNL ≥ 1.3.0 met de voorspellingen aan en vul daar de verkoopvergoeding in; een slot zonder verkoopprijs telt tegen de afnameprijs x *Vergoeding teruglevering*. Tot en met 2026 (salderen, waar HomeBatteryAssist niet op rekent) is het zoals voorheen de marktprijs min de inkoopvergoeding. Zonder de verkooptabel (oudere DynTarNL) wordt die berekening ook vanaf 2027 gebruikt, met een waarschuwing in het logboek: ze is dan te hoog.
 4. **Extra prijsvoorspelling**: niet nodig; DynTarNL reikt al ongeveer 7 dagen vooruit.
 5. **Planningshorizon** (1–7 dagen): de plannen reiken nooit verder dan de prijzen.
 
@@ -87,8 +88,8 @@ Optioneel: een tweede bron die verder vooruit reikt, gebruikt **na** de laatste 
 
 Wat teruggeleverde energie oplevert. Er wordt uitgegaan van **geen salderen** (dat stopt in Nederland op 1 januari 2027): een teruggeleverde kWh levert alleen de terugleverprijs op. De instelling *Terugleverprijs* heeft drie keuzes:
 
-- **Terugleverprijs van de prijsbron of sensor(en)**: zonder *terugleverprijs-sensoren* van de prijsbron als die een terugleverprijs heeft (DynTarNL: markt − inkoopvergoeding; aanbevolen op een dynamisch contract); met die sensoren van die sensoren (bij overlappende perioden wint de eerste).
-- **Kale marktprijs (EPEX)** (standaard): van de prijsbron, of van de gekozen sensoren.
+- **Terugleverprijs van de prijsbron of sensor(en)**: zonder *terugleverprijs-sensoren* van de prijsbron als die een terugleverprijs heeft (DynTarNL: vanaf 2027 de verkoopprijs, daarvoor markt − inkoopvergoeding; aanbevolen op een dynamisch contract); met die sensoren van die sensoren (bij overlappende perioden wint de eerste).
+- **Kale marktprijs (EPEX)** (standaard): van de prijsbron, of van de gekozen sensoren. Zonder btw en zonder vergoeding van je leverancier, dus op een dynamisch contract iets hoger dan wat je echt krijgt.
 - **Inkoopprijs x factor** (factor *Vergoeding teruglevering*, standaard 0,25; 1,0 = salderen). De factor geldt ook waar de gekozen bron geen prijs geeft.
 
 ## PV-voorspelling {#pv-forecast}
