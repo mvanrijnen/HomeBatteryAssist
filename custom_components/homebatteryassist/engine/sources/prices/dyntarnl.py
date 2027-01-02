@@ -141,10 +141,15 @@ class DynTarNLDriver(PriceDriver):
                 previous = export_prices(export, forecast)
                 if previous is None:
                     previous = _minus_fee(points, purchase_fee(market))
-                table = hass.states.get(_entity(hass, source, SELL_TABLE_SUFFIX) or "")
+                table_id = _entity(hass, source, SELL_TABLE_SUFFIX)
+                table = hass.states.get(table_id or "")
                 combined = with_sell_table(sell_table_rows(table), previous)
                 if combined is None:
-                    self._warn_previous(source, previous)
+                    # Only an older DynTarNL lacks the table; while HA starts
+                    # the table exists without a state yet (read again when it
+                    # comes, see watch()).
+                    if table_id is None:
+                        self._warn_previous(source, previous)
                     return PriceData(previous, unit)
                 if unit is None and table is not None:
                     unit = table.attributes.get("unit")

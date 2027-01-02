@@ -362,6 +362,43 @@ async def test_dyntarnl_without_sell_table(hass: HomeAssistant, caplog) -> None:
     assert caplog.text.count("no sell table") == 1
 
 
+async def test_dyntarnl_sell_table_not_there_yet(hass: HomeAssistant, caplog) -> None:
+    """While HA starts the sell table exists without a state yet: the previous
+    route for now, no warning, and the table as soon as it has rows."""
+    dyntarnl_module._WARNED.clear()
+    first = datetime(2027, 1, 1, tzinfo=AMSTERDAM)
+    driver, source_id = _dyntarnl_states(
+        hass,
+        {
+            "_electricity_forecast_total_avg_24h": ("forecast", {"prices": []}),
+            "_electricity_market_market_current": ("market", {"prices": []}),
+            "_electricity_feedin_compensation_now": (
+                "export",
+                {"prices": _hourly(first, [0.1061])},
+            ),
+            dyntarnl_module.SELL_TABLE_SUFFIX: ("sell_table", {}),
+        },
+    )
+    hass.states.async_remove("sensor.sell_table")
+    with caplog.at_level(logging.WARNING):
+        export = (await driver.async_read(hass, source_id, ROLE_EXPORT)).points
+    assert [p.price for p in export] == [0.1061]
+    assert "no sell table" not in caplog.text
+    hass.states.async_set(
+        "sensor.sell_table",
+        "0.05",
+        {
+            "unit": "€/kWh",
+            "resolution_min": 60,
+            "start": int(first.timestamp()),
+            "fields": SELL_FIELDS,
+            "rows": [_sell_row(0.05, 0.0, "p:x")],
+        },
+    )
+    export = (await driver.async_read(hass, source_id, ROLE_EXPORT)).points
+    assert [p.price for p in export] == [0.05]
+
+
 async def test_action_driver(hass: HomeAssistant) -> None:
     """Prices from a core integration's action response (EnergyZero)."""
     entry = MockConfigEntry(domain="energyzero", title="EnergyZero")
